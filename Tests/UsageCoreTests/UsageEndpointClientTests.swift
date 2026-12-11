@@ -417,6 +417,14 @@ let usageResponseJSON = """
         #expect(none.description == "usage endpoint returned HTTP 429")
     }
 
+    /// A wait of 0 is kept for the policy, but the text names no wait: the
+    /// retry comes after the backoff, not after 0 s.
+    @Test func rateLimitWithZeroWaitNamesNoWait() async {
+        let error = await rateLimitError(headers: ["Retry-After": "0"], key: "zero")
+        #expect(error == .rateLimited(retryAfter: 0))
+        #expect(error?.description == "usage endpoint returned HTTP 429")
+    }
+
     @Test func httpDateInThePastMeansNoWait() {
         let now = ISO8601DateFormatter().date(from: "2026-10-13T12:00:00Z")!
         #expect(UsageEndpointClient.parseRetryAfter("Tue, 13 Oct 2026 11:00:00 GMT", now: now) == 0)

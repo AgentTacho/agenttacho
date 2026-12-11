@@ -51,7 +51,10 @@ public enum UsageEndpointError: Error, Equatable, CustomStringConvertible {
         switch self {
         case .httpStatus(let code): return "usage endpoint returned HTTP \(code)"
         case .rateLimited(let wait):
-            return "usage endpoint returned HTTP 429" + (wait.map { ", retry after \(Int($0.rounded(.up))) s" } ?? "")
+            // A wait of 0 names no wait: the policy then retries after its
+            // backoff, not at once (EndpointPolicy.record).
+            let seconds = wait.map { Int($0.rounded(.up)) } ?? 0
+            return "usage endpoint returned HTTP 429" + (seconds > 0 ? ", retry after \(seconds) s" : "")
         case .decoding(let detail): return "usage endpoint response could not be decoded: \(detail)"
         case .network(let detail, _): return "usage endpoint unreachable: \(detail)"
         }
