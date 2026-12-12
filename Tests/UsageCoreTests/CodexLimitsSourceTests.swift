@@ -558,7 +558,23 @@ struct CodexLimitsHarness {
         }
         #expect(CodexLimitsHarness.requests(token) == 2)
         _ = try await h.collect(configuration, at: 122, trigger: .retry)
-        #expect(CodexLimitsHarness.requests(token) == 3)
+        #expect(CodexLimitsHarness.requests(token) == 2)
+    }
+
+    /// A shared endpoint retry can follow a Claude rate limit. It must not
+    /// refetch a healthy Codex home whose own retry or refresh is not due.
+    @Test func sharedRetryDoesNotRefetchHealthyCodexHome() async throws {
+        let h = try CodexLimitsHarness("codex-gate-shared-retry")
+        defer { h.cleanUp() }
+        let token = CodexLimitsHarness.stub()
+        h.signIn(h.home(), token: token)
+        let configuration = Self.config([CodexLimitsHarness.account(home: h.home())])
+
+        _ = try await h.collect(configuration)
+        let retried = try await h.collect(configuration, at: 61, trigger: .retry)
+
+        #expect(CodexLimitsHarness.requests(token) == 1)
+        #expect(retried["acc-codex"]?.state == .live)
     }
 
     // MARK: No-answer bypass (spec 021 FR-003 to FR-006, research R7)
