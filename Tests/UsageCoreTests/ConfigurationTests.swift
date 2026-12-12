@@ -3232,3 +3232,19 @@ extension AdditionalSessionDirectoryCodingTests {
                                      fileConfigDirectory: "/Users/tester/.claude") == nil)
     }
 }
+
+/// Spec 046 FR-009: the countdown is a default-on display preference.
+@Suite struct ResetCountdownConfigurationTests {
+    @Test func defaultsOnAndPersistsOffWithoutRefreshing() throws {
+        let old = try JSONDecoder().decode(Configuration.self, from: Data("{}".utf8))
+        #expect(old.showResetCountdown)
+        #expect(Configuration.default.showResetCountdown)
+        var changed = old
+        changed.showResetCountdown = false
+        let encoded = try JSONEncoder().encode(changed)
+        let decoded = try JSONDecoder().decode(Configuration.self, from: encoded)
+        #expect(!decoded.showResetCountdown)
+        #expect(!decoded.needsRefresh(comparedTo: old))
+        #expect(!decoded.needsNetworkRefresh(comparedTo: old))
+    }
+}

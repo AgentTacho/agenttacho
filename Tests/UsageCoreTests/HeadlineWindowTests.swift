@@ -361,7 +361,7 @@ import Testing
             (F.codex(five: 10, weekly: 52), [50, 55], nil, .warning, false),
             // Any reached limit, whichever window is the headline.
             (F.codex(five: 90, weekly: 40, fiveReached: true), [80, 90], nil, .critical, true),
-            (F.codex(five: 30, weekly: 85), [80, 90], .codexWindow("5-hour"), .normal, false),
+            (F.codex(five: 30, weekly: 85), [80, 90], .codexWindow("5-hour"), .warning, false),
         ]
         for (entry, thresholds, choice, level, overLimit) in cases {
             let (header, item) = Self.codex(entry, thresholds, choice)
@@ -498,5 +498,38 @@ import Testing
         let full = Self.status([.fiveHour(58, resetsAt: Self.reset), .sevenDay(11, resetsAt: Self.weekReset)])
         #expect(HeadlineWindow.choice(forClaude: .fiveHour, status: full) == .claude(.fiveHour))
         #expect(HeadlineWindow.choice(forClaude: .sevenDay, status: full) == nil)
+    }
+}
+
+/// Spec 046 FR-001 to FR-005: a presentation distinguishes the saved
+/// preference from the currently shown window.
+@Suite struct SubscriptionHeadlineTests {
+    typealias F = ClaudeHeadlineWindowTests
+
+    @Test func comparesUnroundedUsageAndKeepsThePreference() throws {
+        let entry = SubscriptionEntry(status: F.status(five: 84.9, seven: 84.6), state: .ok)
+        let result = try #require(HeadlineWindow.claudePresentation(accountId: "a", entry: entry, choice: nil,
+                                                                    thresholds: [80, 90], now: F.now))
+        #expect(result.preferred.claudeWindow == .sevenDay)
+        #expect(result.shown.claudeWindow == .fiveHour)
+        #expect(result.isOverride)
+        #expect(result.header(direction: .remaining)?.tag == "5h")
+        #expect(result.header(direction: .remaining)?.value == "15%")
+        #expect(result.overrideNote == "Showing 5-hour due to usage")
+    }
+
+    @Test func duplicateCodexNamesUseTheExistingProviderDeduplication() throws {
+        let windows = [
+            CodexLimitWindow(lengthMinutes: 300, usedPercent: 55, resetsAt: F.now.addingTimeInterval(F.hour)),
+            CodexLimitWindow(lengthMinutes: 300, usedPercent: 99, resetsAt: F.now.addingTimeInterval(F.hour)),
+            CodexLimitWindow(lengthMinutes: 10080, usedPercent: 65, resetsAt: nil)
+        ]
+        let observation = CodexLimitObservation(planType: "plus", observedAt: F.now, origin: .live, windows: windows)
+        let entry = CodexLimitsEntry(observation: observation, state: .live)
+        let result = try #require(HeadlineWindow.codexPresentation(accountId: "a", entry: entry, choice: .codexWindow("5-hour"),
+                                                                   thresholds: [], now: F.now))
+        #expect(result.shown.percent == 55)
+        #expect(result.shownCodexIndex == 0)
+        #expect(!result.isOverride)
     }
 }

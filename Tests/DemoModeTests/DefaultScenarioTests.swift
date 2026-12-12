@@ -68,11 +68,12 @@ import UsageCore
         // The bar holds four entries: the Company budget stays out of it so
         // the `menubar` shot fits a phone screen and its 86% does not sit
         // next to the Side project's 87% (maintainer request, 2026-10-22).
-        // The warning level shows in the dropdown, on the Company budget.
+        // Both the Company budget and the 7-day window show warning in the dropdown.
         #expect(report.barValues.count == 4, "bar values \(report.barValues)")
         #expect(report.barValues["grp-company"] == nil, "bar values \(report.barValues)")
-        #expect(report.levels.isSuperset(of: [.normal, .critical]), "levels \(report.levels)")
-        #expect(report.markers.isSuperset(of: ["\u{2197}", "\u{2191}"]), "markers \(report.markers)")
+        #expect(report.levels.isSuperset(of: [.normal, .warning, .critical]), "levels \(report.levels)")
+        let demonstratedMarkers = report.markers.union(report.initialMarkers)
+        #expect(demonstratedMarkers.isSuperset(of: ["\u{2197}", "\u{2191}"]), "markers \(demonstratedMarkers)")
         #expect(report.paceStates.isSuperset(of: ["onPace", "behind", "ahead"]), "pace states \(report.paceStates)")
         #expect(report.incompleteOwners.isEmpty, "incomplete \(report.incompleteOwners)")
         #expect(report.harnesses == [.claudeCode, .codex, .openCode])
@@ -90,12 +91,11 @@ import UsageCore
         let company = try #require(report.memberDisplays["Company budget"])
         #expect(company.lines.count == 3, "member lines \(company.lines)")
         #expect(company.showsAccountsButton)
-        // The `menubar` and `glance` shots show the first Claude Max entry on
-        // its Fable limit with the tag; the second Claude Max account and
-        // ChatGPT Plus keep their defaults (spec 027 FR-015, spec 031 FR-006,
-        // spec 040 FR-020).
-        #expect(report.barTags == ["acc-max": "Fable"], "bar tags \(report.barTags)")
-        #expect(report.barValues["acc-max"] == "50%", "bar values \(report.barValues)")
+        // Spec 046 FR-011: the final frame shows an override and a model countdown.
+        #expect(report.barTags == ["acc-max": "7d", "acc-max-personal": "Fable"], "bar tags \(report.barTags)")
+        #expect(report.barValues["acc-max"] == "85%", "bar values \(report.barValues)")
+        #expect(report.barValues["acc-max-personal"] == "↻2h 14m")
+        #expect(report.headlineOverrides == ["acc-max": "7-day", "acc-max-personal": "Fable"])
         #expect(report.headlineRows == ["acc-max": "Fable", "acc-max-personal": "7-day", "acc-codex": "weekly"],
                 "headline rows \(report.headlineRows)")
         // spec 040 FR-006, FR-020: the Claude accounts report no 5-hour
@@ -122,10 +122,9 @@ import UsageCore
 
     /// The `same-provider` shot shows two Claude Max accounts on the Claude
     /// Code harness with their own directories and names, side by side in
-    /// the bar and the dropdown; the `glance` shot shows the first one's
-    /// details. The second reads calm: normal level, below its thresholds,
-    /// no pace note, each window at least 15 points from the first's
-    /// (spec 031 FR-001 to FR-007).
+    /// the bar and the dropdown. The `glance` shot shows the first one's
+    /// details and the second account shows an independent model countdown
+    /// (spec 046 FR-011).
     /// The first Claude Max section shows two gift glyphs for the `glance`
     /// shot: one ticket that expires within 3 days and one without expiry
     /// (spec 033 FR-021).
@@ -171,7 +170,9 @@ import UsageCore
             #expect(report.snapshot.subscriptions[id]?.breakdown.isEmpty == false, "breakdown of \(id)")
         }
         let personal = try #require(segments.first { $0.id == "acc-max-personal" })
-        #expect(personal.level == .normal)
+        #expect(personal.level == .critical)
+        #expect(personal.overLimit)
+        #expect(personal.tag == "Fable")
         let now = report.snapshot.generatedAt
         let work = try #require(report.snapshot.subscriptions["acc-max"]?.status?.effective(now: now))
         let second = try #require(report.snapshot.subscriptions["acc-max-personal"]?.status?.effective(now: now))
@@ -179,13 +180,13 @@ import UsageCore
         let workUsed = try #require(work.window(.sevenDay)?.utilizationPercent)
         #expect(used < 80, "second account at \(used)%")
         #expect(abs(workUsed - used) >= 15, "work \(workUsed)%, personal \(used)%")
-        // On pace, within the band either side of even use, so no note.
+        // The personal plan window still has its own pace independently of Fable.
         let raw = try #require(report.snapshot.subscriptions["acc-max-personal"]?.status)
         for pace in raw.planWindows.map({ raw.pace(of: $0, now: now) }) {
             #expect(pace?.status == .onPace, "pace \(String(describing: pace?.status))")
         }
         let calm = report.attentionRows.allSatisfy { key in
-            if case .claude("acc-max-personal", _) = key { return false }
+            if case .claude("acc-max-personal", .sevenDay) = key { return false }
             return true
         }
         #expect(calm, "attention rows \(report.attentionRows)")
@@ -340,14 +341,13 @@ import UsageCore
         #expect(!display.showsAccountsButton)
     }
 
-    /// Exactly one alert between launch and the last frame, the Company
-    /// budget at 80%, and the last frame at most 20 s after launch (FR-012,
-    /// FR-014, US2).
+    /// The plan and budget crossings at the final demo frame are still
+    /// reported by the existing tracker (spec 024 FR-012, FR-014, spec 046 FR-010).
     @Test(arguments: DemoSourcesTests.launches)
-    func defaultScenarioFiresOneAlert(launch: Date) async throws {
+    func defaultScenarioReportsExpectedCrossings(launch: Date) async throws {
         let scenario = try Scenario.load(from: Self.defaultURL)
         let report = try await ScenarioCoverage.evaluate(scenario: scenario, launch: launch, calendar: Self.utc)
-        #expect(report.crossings == ["Company budget@80"])
+        #expect(report.crossings == ["Claude Max · Work@80", "Company budget@80"])
         let last = try #require(DemoSetup.frameOffsets(scenario).last)
         #expect(last <= 20)
     }

@@ -1,0 +1,125 @@
+import Foundation
+import Testing
+@testable import UsageCore
+
+/// Spec 046 FR-006 to FR-009: formatting and expiration use a supplied
+/// clock and the same subscription snapshot throughout.
+@Suite struct ResetCountdownTests {
+    typealias F = RunOutMarkerBarLayoutTests
+    static let now = F.now
+    static let deadline = now.addingTimeInterval(2 * 3600 + 14 * 60)
+
+    @Test(arguments: [
+        (TimeInterval(1), "↻1m", "resets in 1 minute"),
+        (TimeInterval(47 * 60 - 1), "↻47m", "resets in 47 minutes"),
+        (TimeInterval(60 * 60), "↻1h", "resets in 1 hour"),
+        (TimeInterval(2 * 3600 + 14 * 60), "↻2h 14m", "resets in 2 hours 14 minutes"),
+        (TimeInterval(3 * 86400), "↻3d", "resets in 3 days"),
+        (TimeInterval(3 * 86400 + 4 * 3600), "↻3d 4h", "resets in 3 days 4 hours")
+    ])
+    func formatsDuration(seconds: TimeInterval, text: String, spoken: String) throws {
+        let reset = Self.now.addingTimeInterval(seconds)
+        let countdown = try #require(ResetCountdown(resetsAt: reset, now: Self.now))
+        #expect(countdown.text == text)
+        #expect(countdown.accessibilityText == spoken)
+        #expect(ResetCountdown(resetsAt: reset, now: reset) == nil)
+    }
+
+    private static func snapshot(five: Double, seven: Double = 40, stale: Bool = false) -> UsageSnapshot {
+        var snapshot = UsageSnapshot(generatedAt: now, window: F.window, windowSource: .fallback)
+        let status = SubscriptionStatus(windows: [.fiveHour(five, resetsAt: deadline), .sevenDay(seven, resetsAt: F.window.end)],
+                                        fetchedAt: now)
+        snapshot.subscriptions["sub"] = SubscriptionEntry(status: status, state: stale ? .stale(lastGoodAt: now, error: "offline") : .ok)
+        return snapshot
+    }
+
+    @Test func staleCountdownReturnsToPercentAtTheExactReset() throws {
+        let snapshot = Self.snapshot(five: 100, stale: true)
+        var config = F.config()
+        config.showResetCountdown = true
+        let now = Self.now
+        let item = try #require(BarLayout.segments(snapshot: snapshot, configuration: config, now: now).first)
+        #expect(item.tag == "5h")
+        #expect(item.overLimit)
+        #expect(BarLayout.nextCountdownUpdate(items: [item], now: now) == now.addingTimeInterval(60))
+        let presentation = try #require(BarPresentation.entries([item], settings: .default).first)
+        #expect(presentation.valueText == "~↻2h 14m")
+        #expect(presentation.accessibilityText == "Max 5-hour window, over limit, stale, resets in 2 hours 14 minutes")
+        let reset = try #require(BarLayout.segments(snapshot: snapshot, configuration: config, now: Self.deadline).first)
+        #expect(reset.value == "40%")
+        #expect(reset.tag == nil)
+        #expect(reset.level == .normal)
+        #expect(BarLayout.nextCountdownUpdate(items: [reset], now: Self.deadline) == nil)
+    }
+
+
+    @Test func sharesOneMinuteTickAndSchedulesExactResetWhenItComesFirst() {
+        let now = Self.now
+        let early = now.addingTimeInterval(90)
+        let late = now.addingTimeInterval(300)
+        let items = [early, late].enumerated().map { index, reset in
+            BarItem(id: "\(index)", icon: "", name: "", value: "", level: .critical, stale: false,
+                    countdownResetsAt: reset)
+        }
+        let tick = now.addingTimeInterval(60)
+        #expect(BarLayout.nextCountdownUpdate(items: items, now: now) == tick)
+        #expect(BarLayout.nextCountdownUpdate(items: items, now: tick) == early)
+    }
+
+    @Test func realLimitWithLatestResetWinsEvenWhenCountdownIsOff() throws {
+        let snapshot = Self.snapshot(five: 104, seven: 100)
+        var config = F.config()
+        config.showResetCountdown = true
+        let on = try #require(BarLayout.segments(snapshot: snapshot, configuration: config, now: Self.now).first)
+        #expect(on.tag == "7d")
+        #expect(on.value.hasPrefix("↻"))
+        config.showResetCountdown = false
+        let off = try #require(BarLayout.segments(snapshot: snapshot, configuration: config, now: Self.now).first)
+        #expect(off.tag == nil)
+        #expect(off.value == "100%")
+        #expect(off.overLimit)
+        #expect(BarLayout.nextCountdownUpdate(items: [off], now: Self.now) == nil)
+    }
+
+    @Test func aKnownResetBeatsAnUnknownResetUntilItsDeadline() throws {
+        let now = Self.now
+        let reset = now.addingTimeInterval(30)
+        let status = SubscriptionStatus(windows: [.fiveHour(110, resetsAt: nil), .sevenDay(100, resetsAt: reset)],
+                                        fetchedAt: now)
+        let entry = SubscriptionEntry(status: status, state: .ok)
+        var snapshot = UsageSnapshot(generatedAt: now, window: F.window, windowSource: .fallback)
+        snapshot.subscriptions["sub"] = entry
+        var config = F.config()
+        config.showResetCountdown = true
+        let shown = try #require(HeadlineWindow.claudePresentation(accountId: "sub", entry: entry, choice: nil,
+                                                                    thresholds: [], now: now))
+        let before = try #require(BarLayout.segments(snapshot: snapshot, configuration: config, now: now).first)
+        #expect(before.tag == "7d")
+        #expect(before.value == "↻1m")
+        let header = shown.header(direction: .used, showResetCountdown: true, now: now)
+        #expect(header?.tag == before.tag)
+        #expect(header?.value == "100%")
+        #expect(BarLayout.nextCountdownUpdate(items: [before], now: now) == reset)
+
+        let after = try #require(BarLayout.segments(snapshot: snapshot, configuration: config, now: reset).first)
+        #expect(after.tag == "5h")
+        #expect(after.value == "110%")
+        #expect(after.overLimit)
+        #expect(after.countdownResetsAt == nil)
+    }
+
+    @Test func roundedPercentIsNotARealLimitButCodexReachedFlagIs() throws {
+        var snapshot = Self.snapshot(five: 99.5)
+        snapshot.codexLimits["codex"] = F.codex(five: 40, weekly: 60, fiveReached: true)
+        var config = F.config()
+        config.showResetCountdown = true
+        let items = BarLayout.segments(snapshot: snapshot, configuration: config, now: Self.now)
+        let claude = try #require(items.first { $0.id == "sub" })
+        let codex = try #require(items.first { $0.id == "codex" })
+        #expect(claude.value == "100%")
+        #expect(!claude.overLimit)
+        #expect(claude.countdownResetsAt == nil)
+        #expect(codex.value == "↻2h 30m")
+        #expect(codex.overLimit)
+    }
+}

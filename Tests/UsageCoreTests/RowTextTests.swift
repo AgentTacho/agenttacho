@@ -84,6 +84,18 @@ import Testing
                 == "5-hour, 100%, resets in 2h 26m, Limit reached")
     }
 
+    /// Spec 046 FR-005: the marked preference and temporary winner are distinct in VoiceOver.
+    @Test func overrideLabelsDistinguishTheShownWindowFromThePreference() {
+        func label(preferred: Bool, shown: Bool) -> String {
+            RowText.window(name: "5-hour", percent: 85, direction: .used, resetsAt: nil,
+                           observedWithReset: false, limitReached: false, bar: nil, times: Self.relative,
+                           isHeadline: preferred, isShownDuringOverride: shown).accessibilityLabel
+        }
+        #expect(label(preferred: true, shown: false).hasSuffix(", preferred in menu bar"))
+        #expect(label(preferred: false, shown: true).hasSuffix(", temporarily shown in menu bar"))
+        #expect(!label(preferred: false, shown: false).contains("in menu bar"))
+    }
+
     /// spec 027 FR-003: the headline row adds "shown in menu bar" to its
     /// label; other rows stay as they are.
     @Test func headlineRowSaysShownInMenuBar() {

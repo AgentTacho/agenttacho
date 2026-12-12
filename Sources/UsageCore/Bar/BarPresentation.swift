@@ -104,7 +104,7 @@ public enum BarPresentation {
         }
         return BarEntryPresentation(id: item.id, icon: item.icon, glyph: glyph, valueText: valueText,
                                     iconTone: iconTone, textTone: textTone, pill: pill,
-                                    accessibilityText: accessibilityText(item, valueText: (item.stale ? "~" : "") + item.accessibilityValue),
+                                    accessibilityText: accessibilityText(item),
                                     runOutMarker: item.runOutGlyph,
                                     tag: item.tag)
     }
@@ -117,8 +117,13 @@ public enum BarPresentation {
     /// An entry with a tag names its window in full after its name
     /// ("Claude Max 5-hour window 58%", spec 027 FR-009). `valueText` is the
     /// value in words: "30% left" in direction remaining (spec 030 FR-009).
-    private static func accessibilityText(_ item: BarItem, valueText: String) -> String {
+    private static func accessibilityText(_ item: BarItem) -> String {
         let name = [item.name, item.tag != nil ? item.windowName : nil].compactMap { $0 }.joined(separator: " ")
+        if item.countdownResetsAt != nil {
+            let state = item.stale ? ", over limit, stale, " : ", over limit, "
+            return name + state + item.accessibilityValue
+        }
+        let valueText = (item.stale ? "~" : "") + item.accessibilityValue
         let text: String
         switch item.level {
         case .normal: text = "\(name) \(valueText)"

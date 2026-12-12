@@ -32,8 +32,15 @@ public struct RowText: Equatable, Sendable {
     /// FR-003). The percent reads in `direction`: "30% left" or "4% over the
     /// limit" in direction remaining (spec 030 FR-009, FR-012).
     public static func window(name: String, percent: Int?, direction: DisplayDirection, resetsAt: Date?, observedWithReset: Bool,
-                              limitReached: Bool, bar: RowBar?, times: TimeText, isHeadline: Bool = false) -> RowText {
-        let headline = isHeadline ? ", shown in menu bar" : ""
+                              limitReached: Bool, bar: RowBar?, times: TimeText, isHeadline: Bool = false,
+                              isShownDuringOverride: Bool? = nil) -> RowText {
+        // Spec 046 FR-005: explain both row states when the preference differs from the bar.
+        let headline: String
+        switch isShownDuringOverride {
+        case true?: headline = ", temporarily shown in menu bar"
+        case false?: headline = isHeadline ? ", preferred in menu bar" : ""
+        case nil: headline = isHeadline ? ", shown in menu bar" : ""
+        }
         guard let percent else {
             return RowText(reset: nil, resetTooltip: nil, accessibilityLabel: "\(name), unavailable" + headline)
         }

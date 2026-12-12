@@ -318,7 +318,7 @@ import Testing
             Account(id: "acc-max", displayName: "Claude Max", kind: .subscription(SubscriptionSettings())),
             Account(id: "acc-codex", displayName: "ChatGPT",
                     kind: .codexSubscription(CodexSubscriptionSettings(shownInBar: shownInBar, thresholds: thresholds))),
-        ])
+        ], showResetCountdown: false)
     }
 
     static func entry(five: Double = 70, weekly: Double = 20.4, fiveReached: Bool = false, fiveResetsIn: TimeInterval = 3600,
@@ -388,11 +388,12 @@ import Testing
         #expect(Self.item(Self.entry(weekly: 100))?.level == .critical)
     }
 
-    /// Any reached window uses the at-or-above-100% style, whatever the bar shows.
+    /// Spec 046 FR-002: a reached window contributes its own percent and level.
     @Test func reachedWindowIsCriticalAtAnyPercent() {
         let item = Self.item(Self.entry(five: 100, weekly: 40, fiveReached: true))
-        #expect(item?.value == "40%")
+        #expect(item?.value == "100%")
         #expect(item?.level == .critical)
+        #expect(item?.tag == "5h")
         // After the 5-hour reset the note is gone (FR-010).
         #expect(Self.item(Self.entry(five: 100, weekly: 40, fiveReached: true, fiveResetsIn: -1))?.level == .normal)
     }
@@ -464,7 +465,7 @@ import Testing
     static let now = window.start.addingTimeInterval(window.duration / 4)
 
     static func config(marker: Bool = true) -> Configuration {
-        var c = Configuration()
+        var c = Configuration(showResetCountdown: false)
         c.accounts = [
             Account(id: "sub", displayName: "Max", kind: .subscription(SubscriptionSettings(credentialDirectory: "~/.a", thresholds: [80]))),
             Account(id: "own", displayName: "Personal",
@@ -713,10 +714,9 @@ import Testing
         #expect(items.values.allSatisfy { !$0.runOutMarker && !$0.burnsFast })
     }
 
-    /// Research R8: without a bar percent (no plan window values, spec 040
-    /// FR-009) there is no marker, even when a model limit of the account
-    /// burns fast.
-    @Test func noBarPercentNoMarker() {
+    /// Spec 046 FR-001: a model at a threshold is visible without a plan
+    /// window. Existing marker visibility still applies at a level.
+    @Test func warningModelWithoutPlanWindow() {
         var limit = ClaudeLimit.model("Fable", 90, resetsAt: F.now.addingTimeInterval(2.5 * 3600))
         limit.length = ClaudeLimits.groupLength("five_hour")
         let status = SubscriptionStatus(windows: [limit], fetchedAt: F.now)
@@ -724,7 +724,8 @@ import Testing
         snapshot.subscriptions["sub"] = SubscriptionEntry(status: status, state: .ok)
         #expect(snapshot.burnRate(for: .claude("sub", .model("Fable")))?.burnsFast == true)
         let item = BarLayout.segments(snapshot: snapshot, configuration: F.config()).first { $0.id == "sub" }
-        #expect(item?.value == "--")
+        #expect(item?.value == "90%")
+        #expect(item?.tag == "Fable")
         #expect(item?.runOutMarker == false)
         #expect(item?.burnsFast == false)
     }
@@ -941,14 +942,14 @@ import Testing
     @Test func levelFollowsTheHeadline() {
         let item = Self.claude(F.sub(seven: 30, five: 85))
         #expect(item?.level == .warning)
-        #expect(Self.claude(F.sub(seven: 85, five: 30))?.level == .normal)
+        #expect(Self.claude(F.sub(seven: 85, five: 30))?.level == .warning)
     }
 
     /// US1 scenario 3a: a full 7-day window stays critical (clarification).
     @Test func fullSevenDayWindowStaysCritical() {
         let item = Self.claude(F.sub(seven: 100, five: 40))
-        #expect(item?.value == "40%")
-        #expect(item?.tag == "5h")
+        #expect(item?.value == "100%")
+        #expect(item?.tag == "7d")
         #expect(item?.level == .critical)
         #expect(Self.claude(F.sub(seven: 30, five: 100))?.level == .critical)
     }
@@ -1035,13 +1036,12 @@ import Testing
         #expect(marked?.runOutMarker == true)
     }
 
-    /// US2 scenario 1, negatives: a weekly window at the warning threshold
-    /// does not color a 5-hour headline, and the fast burn follows the
-    /// headline's burn key.
+    /// Spec 046 FR-004: the weekly warning has its own tag. Below warning
+    /// the fast burn follows the preferred window's burn key.
     @Test func codexLevelAndBurnFollowTheHeadline() {
-        let calm = Self.items(codex: F.codex(five: 30, weekly: 85), codexChoice: .codexWindow("5-hour"))["codex"]
-        #expect(calm?.level == .normal)
-        #expect(calm?.tag == "5h")
+        let warning = Self.items(codex: F.codex(five: 30, weekly: 85), codexChoice: .codexWindow("5-hour"))["codex"]
+        #expect(warning?.level == .warning)
+        #expect(warning?.tag == "wk")
         let fast = Self.items(codex: F.codex(five: 70, weekly: 20), codexChoice: .codexWindow("5-hour"))["codex"]
         #expect(fast?.runOutMarker == true)
         #expect(fast?.burnsFast == true)
@@ -1087,8 +1087,9 @@ import Testing
         let full = CodexLimitsEntry(observation: CodexLimitObservation(planType: "plus", observedAt: F.now, origin: .live, windows: windows),
                                     state: .live)
         let item = Self.items(codex: full, codexChoice: .codexWindow("5-hour"))["codex"]
-        #expect(item?.value == "30%")
+        #expect(item?.value == "100%")
         #expect(item?.level == .critical)
+        #expect(item?.tag == "wk")
         let reached = Self.items(codex: F.codex(five: 90, weekly: 40, fiveReached: true), codexChoice: .codexWindow("5-hour"))["codex"]
         #expect(reached?.level == .critical)
     }
@@ -1150,8 +1151,9 @@ import Testing
     @Test func defaultWindowAtHundredSetsTheStyle() {
         let windows: [ClaudeLimit] = [.fiveHour(100, resetsAt: F.now.addingTimeInterval(2.5 * 3600)), .model("Fable", 30, resetsAt: F.window.end)]
         let item = Self.item(windows, .claude(.model("Fable")))
-        #expect(item?.value == "30%")
+        #expect(item?.value == "100%")
         #expect(item?.level == .critical)
+        #expect(item?.tag == "5h")
         let calm: [ClaudeLimit] = [.fiveHour(40, resetsAt: F.now.addingTimeInterval(2.5 * 3600)), .model("Fable", 30, resetsAt: F.window.end)]
         #expect(Self.item(calm, .claude(.model("Fable")))?.level == .normal)
     }
@@ -1227,7 +1229,7 @@ import Testing
 
     /// Every owner with `thresholds`; markers off so only levels matter.
     static func config(_ thresholds: [Int], claude: HeadlineChoice? = nil) -> Configuration {
-        var c = Configuration()
+        var c = Configuration(showResetCountdown: false)
         c.accounts = [
             Account(id: "sub", displayName: "Max", kind: .subscription(SubscriptionSettings(credentialDirectory: "~/.a", thresholds: thresholds))),
             Account(id: "own", displayName: "Personal",
@@ -1268,7 +1270,7 @@ import Testing
     /// the headline is a real limit.
     @Test func fullSevenDayWindowIsARealLimit() {
         let item = Self.items(Self.config([80, 90], claude: .claude(.fiveHour)), sub: F.sub(seven: 100, five: 40))["sub"]
-        #expect(item?.value == "40%")
+        #expect(item?.value == "100%")
         #expect(item?.level == .critical)
         #expect(item?.overLimit == true)
     }
@@ -1614,5 +1616,36 @@ import Testing
 
     @Test func shotBudgetOwnerSkipsAGroupWithoutAnAmount() {
         #expect(BarLayout.shotBudgetOwner(snapshot: snapshot(), configuration: config(amount: nil)) == nil)
+    }
+}
+
+/// Spec 046 FR-001 to FR-004: the bar displays the selected window's own values.
+@Suite struct SevereWindowBarLayoutTests {
+    typealias F = RunOutMarkerBarLayoutTests
+    typealias H = HeadlineBarLayoutTests
+
+    @Test func thresholdOverridesThePreferenceAndReturnsToIt() {
+        let choice = HeadlineChoice.claude(.sevenDay)
+        let hot = H.claude(F.sub(seven: 40, five: 95), choice)
+        #expect(hot?.tag == "5h")
+        #expect(hot?.value == "95%")
+        #expect(hot?.level == .warning)
+        let calm = H.claude(F.sub(seven: 40, five: 70), choice)
+        #expect(calm?.tag == nil)
+        #expect(calm?.value == "40%")
+    }
+
+    @Test func exactTieKeepsThePreferredWindow() {
+        let hot = H.claude(F.sub(seven: 86, five: 86), .claude(.fiveHour))
+        #expect(hot?.tag == "5h")
+        #expect(hot?.value == "86%")
+    }
+
+    @Test func codexFlagWinsEvenBelowOneHundredPercent() {
+        let codex = F.codex(five: 32, weekly: 90, fiveReached: true)
+        let hot = H.items(codex: codex)["codex"]
+        #expect(hot?.tag == "5h")
+        #expect(hot?.value == "32%")
+        #expect(hot?.overLimit == true)
     }
 }

@@ -1406,6 +1406,14 @@ public struct Configuration: Codable, Equatable, Sendable {
     public var levelColor: LevelColorStyle
     /// Whether the bar shows the `⚠` and `‼` glyphs (spec 012 FR-002).
     public var showLevelSymbols: Bool
+    /// Store the opt-out. A default-on or older configuration needs no key.
+    private var showResetCountdownValue: Bool?
+
+    /// Spec 046 FR-009: show time until a known reset at a subscription limit.
+    public var showResetCountdown: Bool {
+        get { showResetCountdownValue ?? true }
+        set { showResetCountdownValue = newValue ? nil : false }
+    }
     /// Whether bar entries projected to run out before their reset carry
     /// the marker (spec 011 FR-014). Presentation only; true when absent.
     public var showsRunOutMarker: Bool
@@ -1452,6 +1460,7 @@ public struct Configuration: Codable, Equatable, Sendable {
                 arrangement: Arrangement? = nil,
                 levelColor: LevelColorStyle = .text,
                 showLevelSymbols: Bool = false,
+                showResetCountdown: Bool = true,
                 showsRunOutMarker: Bool = true,
                 notifySignInProblems: Bool = true,
                 notifyFreeResetExpiry: Bool = true,
@@ -1471,6 +1480,7 @@ public struct Configuration: Codable, Equatable, Sendable {
         self.arrangement = arrangement
         self.levelColor = levelColor
         self.showLevelSymbols = showLevelSymbols
+        self.showResetCountdownValue = showResetCountdown ? nil : false
         self.showsRunOutMarker = showsRunOutMarker
         self.notifySignInProblems = notifySignInProblems
         self.notifyFreeResetExpiry = notifyFreeResetExpiry
@@ -1491,6 +1501,7 @@ public struct Configuration: Codable, Equatable, Sendable {
         case version, refreshIntervalSeconds, openCodeDirectories, weekFallback, alignmentAccountId, startAtLogin, accounts, groups, priceOverrides
         case arrangement
         case levelColor, showLevelSymbols
+        case showResetCountdownValue = "showResetCountdown"
         case showsRunOutMarker
         case notifySignInProblems
         case notifyFreeResetExpiry
@@ -1526,6 +1537,8 @@ public struct Configuration: Codable, Equatable, Sendable {
         levelColor = Self.decodeLevelColor(c, notes: decoder.userInfo[ConfigurationLoadNotes.userInfoKey] as? ConfigurationLoadNotes)
         // A wrong type is a decoding error, like `startAtLogin` (spec 012 FR-002).
         showLevelSymbols = try c.decodeIfPresent(Bool.self, forKey: .showLevelSymbols) ?? false
+        let showResetCountdown = try c.decodeIfPresent(Bool.self, forKey: .showResetCountdownValue)
+        showResetCountdownValue = showResetCountdown == false ? false : nil
         // Configurations from before spec 011 keep the marker on (FR-014).
         showsRunOutMarker = try c.decodeIfPresent(Bool.self, forKey: .showsRunOutMarker) ?? true
         // Configurations from before spec 014 notify (FR-012).
@@ -1927,6 +1940,7 @@ public struct Configuration: Codable, Equatable, Sendable {
         // How levels are shown is presentation only (spec 012 FR-004).
         copy.levelColor = .text
         copy.showLevelSymbols = false
+        copy.showResetCountdown = true
         // The run-out marker is presentation only (spec 011 FR-014).
         copy.showsRunOutMarker = true
         // The credential notification switch is presentation only (spec 014

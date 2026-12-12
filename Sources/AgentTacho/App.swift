@@ -51,6 +51,8 @@ final class AppModel {
     let updater: Updater
 
     private(set) var snapshot: UsageSnapshot?
+    /// Spec 046 FR-008: shared display time for the bar and subscription sections.
+    private(set) var subscriptionPresentationTime: Date?
     /// The dropdown's pace line, nil while every pace is at the base or
     /// adaptive refresh is off (spec 016 FR-016).
     private(set) var paceStatus: RefreshPaceStatus?
@@ -62,6 +64,7 @@ final class AppModel {
     private(set) var importedPricesNotice: String?
 
     @ObservationIgnored private var timerTask: Task<Void, Never>?
+    @ObservationIgnored private var countdownTask: Task<Void, Never>?
     @ObservationIgnored private var consumerTask: Task<Void, Never>?
     @ObservationIgnored private var currentInterval: Int = Configuration.defaultRefreshIntervalSeconds
     /// Whether the running timer is the adaptive one (spec 016 FR-001).
@@ -231,7 +234,27 @@ final class AppModel {
     }
 
     var barItems: [BarItem] {
-        BarLayout.segments(snapshot: snapshot, configuration: configuration)
+        BarLayout.segments(snapshot: snapshot, configuration: configuration, now: subscriptionPresentationTime)
+    }
+
+    /// Re-arm only while there is a visible countdown (spec 046 FR-008).
+    /// The task redraws and resolves the cached windows without a refresh.
+    private func updateCountdownPresentation(now: Date = .now) {
+        countdownTask?.cancel()
+        countdownTask = nil
+        guard let snapshot else { return }
+        let presentationTime = max(now, snapshot.generatedAt)
+        subscriptionPresentationTime = presentationTime
+        guard let next = BarLayout.nextCountdownUpdate(items: barItems, now: presentationTime) else { return }
+        countdownTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(max(0, next.timeIntervalSinceNow)))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            self?.updateCountdownPresentation(now: max(.now, next))
+        }
     }
 
     // MARK: Actions
@@ -271,6 +294,7 @@ final class AppModel {
         let previous = configuration
         try configStore.save(config)
         configuration = config
+        updateCountdownPresentation()
         let refresh = config.needsRefresh(comparedTo: previous)
         let trigger: RefreshTrigger = config.needsNetworkRefresh(comparedTo: previous) ? .settings : .local
         log.append(source: "config", message: "saved from settings: \(config.accounts.count) account(s), \(config.groups.count) group(s), interval \(config.refreshIntervalSeconds) s"
@@ -302,8 +326,9 @@ final class AppModel {
 
     /// Stores the headline window a click on a window row chose (spec 027
     /// FR-001, FR-011, research R6): saves the configuration and redraws
-    /// from the current snapshot, with no refresh, no timer restart and no
-    /// notification. A click on the row already shown changes nothing. The
+    /// from the current snapshot, without restarting the refresh timer or
+    /// sending a notification. A click on the preferred row changes nothing
+    /// unless it clears an unavailable choice. The
     /// choice is applied to the file on disk, so a hand edit made since the
     /// last refresh is kept; the in-memory configuration takes only the
     /// choice, and the hand edit is picked up by the next refresh with its
@@ -313,7 +338,10 @@ final class AppModel {
         let shown = configuration.settingHeadline(choice, accountId: accountId)
         do {
             let written = try configStore.update { $0.settingHeadline(choice, accountId: accountId) }
-            if shown != configuration { configuration = shown }
+            if shown != configuration {
+                configuration = shown
+                updateCountdownPresentation()
+            }
             guard written != nil else { return }
             let kind = shown.account(id: accountId)?.kind
             let stored = kind?.subscription?.headlineWindow ?? kind?.codexSubscription?.headlineWindow
@@ -534,6 +562,7 @@ final class AppModel {
         self.snapshot = snapshot
         let config = configStore.current
         self.configuration = config
+        updateCountdownPresentation()
         // The adaptive timer counts from the last refresh of any trigger and
         // the last endpoint calls, so every snapshot re-arms it (spec 016
         // FR-010, research R7).
@@ -658,6 +687,7 @@ final class AppModel {
             // snapshot re-arms it (spec 016 FR-014, research R7).
             MainActor.assumeIsolated {
                 guard let self else { return }
+                if self.countdownTask != nil { self.updateCountdownPresentation() }
                 if self.currentAdaptive {
                     self.timerTask?.cancel()
                     self.timerTask = nil

@@ -19,9 +19,9 @@ public struct BarItem: Equatable, Sendable, Identifiable {
     public let icon: String
     /// The entry's name, for accessibility text and logs (FR-004).
     public let name: String
-    /// `"42%"`, `"--"` (unavailable), or `"…"` (no data yet). In direction
-    /// remaining a level value shows its remaining value ("30%", "−15%");
-    /// a member's share never flips (spec 030 FR-009, FR-013).
+    /// A percent, reset countdown (spec 046 FR-006), unavailable value or
+    /// loading placeholder. Remaining mode changes the percent except for
+    /// a member's share (spec 030 FR-009, FR-013).
     public let value: String
     public let level: BarLevel
     public let stale: Bool
@@ -34,13 +34,12 @@ public struct BarItem: Equatable, Sendable, Identifiable {
     /// FR-008). Only together with `runOutMarker`.
     public let burnsFast: Bool
     /// The critical level comes from a real limit (spec 030 FR-003): a used
-    /// value at or above 100%, a reached Codex limit, or the Claude 7-day
-    /// window at or above 100%. The accessibility text then says "over
+    /// value at or above 100% or a reached Codex limit. The accessibility text then says "over
     /// limit" instead of "critical" (FR-004). Only with `level == .critical`.
     public let overLimit: Bool
     /// The headline window's tag ("5h", "wk", "Fable"), drawn after the
-    /// icon; nil for the default window, a placeholder, budgets and member
-    /// shares (spec 027 FR-008, FR-009).
+    /// icon (spec 027 FR-008, FR-009). A default window also has a tag when
+    /// it wins an override or shows a countdown (spec 046 FR-004).
     public let tag: String?
     /// The headline window named in full ("5-hour window"), for the
     /// accessibility text; set only together with `tag` (spec 027 FR-009).
@@ -52,10 +51,12 @@ public struct BarItem: Equatable, Sendable, Identifiable {
     /// remaining; nil without `runOutMarker` (spec 030 FR-011). The item
     /// carries it, so every presentation follows the direction.
     public let runOutGlyph: String?
+    /// Spec 046 FR-008: nil unless a reset countdown is currently drawn.
+    public let countdownResetsAt: Date?
 
     public init(id: String, icon: String, name: String, value: String, level: BarLevel, stale: Bool, runOutMarker: Bool = false,
                 burnsFast: Bool = false, overLimit: Bool = false, tag: String? = nil, windowName: String? = nil,
-                accessibilityValue: String? = nil, direction: DisplayDirection = .used) {
+                accessibilityValue: String? = nil, direction: DisplayDirection = .used, countdownResetsAt: Date? = nil) {
         self.id = id
         self.icon = icon
         self.name = name
@@ -69,6 +70,7 @@ public struct BarItem: Equatable, Sendable, Identifiable {
         self.windowName = windowName
         self.accessibilityValue = accessibilityValue ?? value
         self.runOutGlyph = runOutMarker ? RunOutGlyph.text(burnsFast: burnsFast, direction: direction) : nil
+        self.countdownResetsAt = countdownResetsAt
     }
 
     /// Appended to the accessibility description of an entry with the
@@ -129,12 +131,14 @@ public enum BarLayout {
     /// position its members shown in bar, in member order. A hidden group's
     /// shown members take its position (spec 004 FR-019). Unassigned never
     /// appears. With no stored arrangement this is the spec 004 FR-020 order.
-    public static func segments(snapshot: UsageSnapshot?, configuration: Configuration) -> [BarItem] {
+    public static func segments(snapshot: UsageSnapshot?, configuration: Configuration, now: Date? = nil) -> [BarItem] {
         var result: [BarItem] = []
         let showsMarker = configuration.showsRunOutMarker
         // Values, words and markers follow the direction; levels never do
         // (spec 030 FR-009, FR-014).
         let direction = configuration.displayDirection
+        let now = now ?? snapshot?.generatedAt
+        let showResetCountdown = configuration.showResetCountdown
         for arranged in configuration.arrangedEntries {
             switch arranged {
             case .account(let account):
@@ -142,7 +146,7 @@ public enum BarLayout {
                 case .subscription(let settings):
                     guard settings.shownInBar else { continue }
                     result.append(subscriptionItem(account, settings: settings, snapshot: snapshot, showsMarker: showsMarker,
-                                                   direction: direction))
+                                                   direction: direction, showResetCountdown: showResetCountdown, now: now))
                 case .tokenBased(let settings):
                     guard let budget = settings.ownBudget, budget.shownInBar else { continue }
                     // An own budget is shown like a group (spec 004 FR-011).
@@ -153,7 +157,7 @@ public enum BarLayout {
                 case .codexSubscription(let settings):
                     guard settings.shownInBar else { continue }
                     result.append(codexItem(account, settings: settings, snapshot: snapshot, showsMarker: showsMarker,
-                                            direction: direction))
+                                            direction: direction, showResetCountdown: showResetCountdown, now: now))
                 }
             case .group(let group, let members):
                 // A group without an amount has no limit: neither it nor a
@@ -172,6 +176,13 @@ public enum BarLayout {
             }
         }
         return result
+    }
+
+    /// Spec 046 FR-008: share one minute tick across visible countdowns.
+    /// A reset within the next minute redraws at the deadline.
+    public static func nextCountdownUpdate(items: [BarItem], now: Date) -> Date? {
+        guard let reset = items.compactMap(\.countdownResetsAt).filter({ $0 > now }).min() else { return nil }
+        return min(reset, now.addingTimeInterval(60))
     }
 
     /// A group member's share: its spend in the group's window as a percent
@@ -193,104 +204,62 @@ public enum BarLayout {
                        level: decision.level, stale: entry.stale, overLimit: decision.overLimit)
     }
 
-    /// Spec 001 rules with the headline window of spec 027 (FR-007,
-    /// FR-008): the headline percent, "--" when not signed in or without
-    /// values, "…" before the first data. Stale, rejected-sign-in and
-    /// expired-credential values keep their percent with the stale marker;
-    /// values in a grace period are unmarked (spec 010 FR-005, FR-010,
-    /// FR-015). The level follows the headline percent, critical also when
-    /// the default window is at or above 100%; the run-out marker and the
-    /// fast burn follow the headline window (spec 011 FR-012, spec 017
-    /// FR-008). A non-default headline adds its tag, also to "--"; "…" and
-    /// a not signed in "--" carry none.
+    /// The Claude subscription entry, including established placeholders and
+    /// stale states (spec 010), with its shown window from spec 046 FR-001 to FR-004.
     private static func subscriptionItem(_ account: Account, settings: SubscriptionSettings, snapshot: UsageSnapshot?,
-                                         showsMarker: Bool, direction: DisplayDirection) -> BarItem {
-        guard let snapshot else {
-            return BarItem(id: account.id, icon: account.icon, name: account.displayName, value: "…", level: .normal, stale: false)
+                                         showsMarker: Bool, direction: DisplayDirection, showResetCountdown: Bool, now: Date?) -> BarItem {
+        guard let snapshot, let now, let entry = snapshot.subscriptions[account.id] else {
+            return subscriptionPlaceholder(account, value: "…")
         }
-        let entry = snapshot.subscriptions[account.id]
-        let now = snapshot.generatedAt
-        // A window whose reset passed shows 0% (spec 010 FR-016).
-        let headline = HeadlineWindow.claude(accountId: account.id, status: entry?.status, choice: settings.headlineWindow, now: now)
-        let percent = headline.percent
-        let stale: Bool
-        let value: String
-        var accessibilityValue: String?
-        let tag: String?
-        switch entry?.state {
-        case .notSignedIn?:
-            stale = false
-            value = "--"
-            tag = nil
-        case let state?:
-            // `isStale` decides the marker: `.retrying` stays unmarked.
-            stale = state.isStale && percent != nil
-            let directed = percent.map { DirectedPercent(usedPercent: $0, direction: direction) }
-            value = directed?.text ?? PercentFormatter.text(percent)
-            accessibilityValue = directed?.accessibilityText(.window)
-            tag = headline.tag
-        case nil:
-            stale = false
-            value = "…"
-            tag = nil
+        guard let headline = HeadlineWindow.claudePresentation(accountId: account.id, entry: entry,
+                                                               choice: settings.headlineWindow, thresholds: settings.thresholds,
+                                                               now: now) else {
+            return subscriptionPlaceholder(account, value: "--")
         }
-        let decision = subscriptionLevel(percent: percent, status: entry?.status, thresholds: settings.thresholds, now: now)
-        let flags = markers(pace: headline.pace, key: headline.burnKey, snapshot: snapshot,
-                            level: decision.level, stale: stale, enabled: showsMarker)
-        return BarItem(id: account.id, icon: account.icon, name: account.displayName, value: value, level: decision.level, stale: stale,
-                       runOutMarker: flags.runOut, burnsFast: flags.fast, overLimit: decision.overLimit,
-                       tag: tag, windowName: tag != nil ? headline.accessibilityName : nil,
-                       accessibilityValue: accessibilityValue, direction: direction)
+        return subscriptionWindowItem(account, headline: headline, stale: entry.state.isStale,
+                                      snapshot: snapshot, showsMarker: showsMarker, direction: direction,
+                                      countdown: headline.countdown(enabled: showResetCountdown, now: now))
     }
 
-    /// The level of a Claude subscription's bar entry and section header
-    /// (spec 030 FR-003, FR-004, FR-005): the headline `percent`
-    /// through the account's thresholds, critical at a real limit, which is
-    /// the headline at or above 100% or the default window (spec 040
-    /// FR-009) at or above 100% while another headline is chosen (spec 027
-    /// FR-007, spec 040 FR-011). Without values (`percent` nil) the level is
-    /// normal unless the default window is full, which is never hidden.
-    static func subscriptionLevel(percent: Int?, status: SubscriptionStatus?, thresholds: [Int], now: Date) -> LevelDecision {
-        let defaultPercent = status?.effective(now: now).defaultWindow.map { PercentFormatter.rounded($0.utilizationPercent) }
-        return LevelThresholds(thresholds).decide(usedPercent: percent, atRealLimit: (defaultPercent ?? 0) >= 100)
-    }
-
-    /// The level of a Codex plan's bar entry and section header (spec 030
-    /// FR-003, FR-004): the headline `percent` through the account's
-    /// thresholds, critical at a real limit, which is the headline at or
-    /// above 100% or any window whose limit is reached (spec 007 FR-012).
-    static func codexLevel(percent: Int, entry: CodexLimitsEntry, thresholds: [Int], now: Date) -> LevelDecision {
-        LevelThresholds(thresholds).decide(usedPercent: percent, atRealLimit: entry.anyLimitReached(now: now))
-    }
-
-    /// A Codex subscription account (spec 007 FR-012, spec 027 FR-007): the
-    /// percent of the headline window, the longest plan window by default,
-    /// "--" when no window is available, "…" before the first data. Any
-    /// window whose limit is reached uses the at-or-above-100% style; only
-    /// `.stale` values are styled stale, local-only values are not. Reset
-    /// windows follow FR-010 at the snapshot's time. The run-out marker and
-    /// the fast burn follow the headline window (spec 011 FR-012, spec 017
-    /// FR-008); a non-default headline adds its tag (spec 027 FR-008).
+    /// The Codex subscription entry, which follows the shown window's level
+    /// even when the provider reports a reached limit below 100% (spec 046 FR-002).
     private static func codexItem(_ account: Account, settings: CodexSubscriptionSettings, snapshot: UsageSnapshot?,
-                                  showsMarker: Bool, direction: DisplayDirection) -> BarItem {
-        guard let snapshot, let entry = snapshot.codexLimits[account.id] else {
-            return BarItem(id: account.id, icon: account.icon, name: account.displayName, value: "…", level: .normal, stale: false)
+                                  showsMarker: Bool, direction: DisplayDirection, showResetCountdown: Bool, now: Date?) -> BarItem {
+        guard let snapshot, let now, let entry = snapshot.codexLimits[account.id] else {
+            return subscriptionPlaceholder(account, value: "…")
         }
-        let now = snapshot.generatedAt
-        guard let headline = HeadlineWindow.codex(accountId: account.id, entry: entry, choice: settings.headlineWindow, now: now),
-              let percent = headline.percent else {
-            return BarItem(id: account.id, icon: account.icon, name: account.displayName, value: "--", level: .normal, stale: false)
+        guard let headline = HeadlineWindow.codexPresentation(accountId: account.id, entry: entry,
+                                                              choice: settings.headlineWindow, thresholds: settings.thresholds,
+                                                              now: now) else {
+            return subscriptionPlaceholder(account, value: "--")
         }
-        let decision = codexLevel(percent: percent, entry: entry, thresholds: settings.thresholds, now: now)
-        let stale = entry.state.isStale
-        let flags = markers(pace: headline.pace, key: headline.burnKey, snapshot: snapshot, level: decision.level, stale: stale,
+        return subscriptionWindowItem(account, headline: headline, stale: entry.state.isStale,
+                                      snapshot: snapshot, showsMarker: showsMarker, direction: direction,
+                                      countdown: headline.countdown(enabled: showResetCountdown, now: now))
+    }
+
+    private static func subscriptionPlaceholder(_ account: Account, value: String) -> BarItem {
+        BarItem(id: account.id, icon: account.icon, name: account.displayName, value: value, level: .normal, stale: false)
+    }
+
+    /// Both providers use the shown window's own percent, pace, level, and tag
+    /// (spec 046 FR-004). Marker visibility follows specs 011 and 017.
+    private static func subscriptionWindowItem(_ account: Account, headline: SubscriptionHeadline, stale: Bool,
+                                               snapshot: UsageSnapshot, showsMarker: Bool, direction: DisplayDirection,
+                                               countdown: ResetCountdown?) -> BarItem {
+        let window = headline.shown
+        guard let percent = window.percent else { return subscriptionPlaceholder(account, value: "--") }
+        let level = headline.level
+        let flags = markers(pace: window.pace, key: window.burnKey, snapshot: snapshot, level: level.level, stale: stale,
                             enabled: showsMarker)
         let directed = DirectedPercent(usedPercent: percent, direction: direction)
-        return BarItem(id: account.id, icon: account.icon, name: account.displayName, value: directed.text,
-                       level: decision.level, stale: stale, runOutMarker: flags.runOut, burnsFast: flags.fast,
-                       overLimit: decision.overLimit,
-                       tag: headline.tag, windowName: headline.tag != nil ? headline.accessibilityName : nil,
-                       accessibilityValue: directed.accessibilityText(.window), direction: direction)
+        let tag = headline.tag(showingCountdown: countdown != nil)
+        return BarItem(id: account.id, icon: account.icon, name: account.displayName, value: countdown?.text ?? directed.text,
+                       level: level.level, stale: stale, runOutMarker: flags.runOut, burnsFast: flags.fast,
+                       overLimit: level.overLimit, tag: tag,
+                       windowName: tag != nil ? window.accessibilityName : nil,
+                       accessibilityValue: countdown?.accessibilityText ?? directed.accessibilityText(.window),
+                       direction: direction, countdownResetsAt: countdown?.resetsAt)
     }
 
     /// A budget owner's entry: its percent styled by its thresholds (spec 030

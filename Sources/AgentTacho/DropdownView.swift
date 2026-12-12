@@ -219,26 +219,33 @@ struct DropdownView: View {
     @ViewBuilder
     private func section(for arranged: ArrangedEntry, now: Date) -> some View {
         let times = times(for: arranged, now: now)
+        let subscriptionTime = model.subscriptionPresentationTime ?? snapshot?.generatedAt
         switch arranged {
         case .account(let account):
             switch account.kind {
             case .subscription(let settings):
                 let entry = snapshot?.subscriptions[account.id]
-                SubscriptionSection(account: account, entry: entry, snapshot: snapshot, times: times,
-                                    direction: configuration.displayDirection,
+                SubscriptionSection(account: account, entry: entry, snapshot: snapshot,
+                                    now: subscriptionTime ?? now, times: times, direction: configuration.displayDirection,
+                                    showResetCountdown: configuration.showResetCountdown && settings.shownInBar,
                                     shotIndex: shotClaudeAccountIds.firstIndex(of: account.id),
-                                    headline: HeadlineWindow.claude(accountId: account.id, status: entry?.status,
-                                                                    choice: settings.headlineWindow, now: snapshot?.generatedAt ?? now),
+                                    headline: HeadlineWindow.claudePresentation(accountId: account.id, entry: entry,
+                                                                                choice: settings.headlineWindow,
+                                                                                thresholds: settings.thresholds,
+                                                                                now: subscriptionTime ?? now),
                                     onSelect: { model.setHeadline(accountId: account.id, choice: $0) },
                                     onOpenUsagePage: { panel?.close() })
             case .codexSubscription(let settings):
                 let limits = snapshot?.codexLimits[account.id]
                 CodexPlanSection(account: account, entry: snapshot?.codexPlanTokens[account.id],
-                                 limits: limits, now: snapshot?.generatedAt, snapshot: snapshot, times: times,
+                                 limits: limits, now: subscriptionTime, snapshot: snapshot, times: times,
                                  direction: configuration.displayDirection,
-                                 headline: limits.flatMap { limits in
-                                     snapshot.flatMap { HeadlineWindow.codex(accountId: account.id, entry: limits,
-                                                                             choice: settings.headlineWindow, now: $0.generatedAt) }
+                                 showResetCountdown: configuration.showResetCountdown && settings.shownInBar,
+                                 headline: limits.flatMap {
+                                     HeadlineWindow.codexPresentation(accountId: account.id, entry: $0,
+                                                                      choice: settings.headlineWindow,
+                                                                      thresholds: settings.thresholds,
+                                                                      now: subscriptionTime ?? now)
                                  },
                                  onSelect: { model.setHeadline(accountId: account.id, choice: $0) },
                                  onOpenUsagePage: { panel?.close() })
@@ -593,29 +600,29 @@ struct SubscriptionSection: View {
     let account: Account
     let entry: SubscriptionEntry?
     let snapshot: UsageSnapshot?
+    let now: Date
     /// The section's reset and run-out times (spec 025 FR-016).
     let times: TimeText
     /// Used or remaining, for the percents and the bars (spec 030 FR-009).
     let direction: DisplayDirection
+    let showResetCountdown: Bool
     /// The account's place among the Claude sections the capture crops
     /// (`BarLayout.shotClaudeAccountIds`), nil for none: 0 marks the
     /// section and its details for the `glance` and `same-provider` shots,
     /// 1 the section for `same-provider` (spec 031 FR-010a).
     var shotIndex: Int? = nil
-    /// The window the header and the bar entry follow; its row carries the
-    /// `●` (spec 027 FR-002, FR-008).
-    let headline: ResolvedHeadline
+    /// The bar and header follow the shown window. The preferred row keeps
+    /// the filled dot while a threshold override is active (spec 046 FR-005).
+    let headline: SubscriptionHeadline?
     /// Stores the choice of a clicked window row (spec 027 FR-001).
     let onSelect: (HeadlineChoice?) -> Void
     /// Closes the dropdown after a gift glyph opened the usage page (spec
     /// 033 FR-010a).
     var onOpenUsagePage: () -> Void = {}
 
-    /// The status as shown at the snapshot's time: reset windows show 0%
-    /// without a reset time (spec 010 FR-016).
+    /// Effective rows at the same time as the bar (spec 046 FR-008).
     private var status: SubscriptionStatus? {
-        guard let status = entry?.status else { return nil }
-        return snapshot.map { status.effective(now: $0.generatedAt) } ?? status
+        entry?.status?.effective(now: now)
     }
 
     /// The bar of one window from its pace reading, the one value its tick,
@@ -624,7 +631,7 @@ struct SubscriptionSection: View {
     /// (spec 011 FR-002, FR-007).
     private func bar(_ window: ClaudeLimit) -> RowBar {
         RowBar.make(usedPercent: window.utilizationPercent, limitReached: false, thresholds: thresholds, direction: direction,
-                    reading: snapshot?.paceReading(for: .claude(account.id, window.identity)))
+                    reading: window.resetsAt.flatMap { _ in snapshot?.paceReading(for: .claude(account.id, window.identity)) })
     }
 
     /// The account's thresholds, for the row and header levels (spec 030
@@ -663,42 +670,40 @@ struct SubscriptionSection: View {
                                       onOpen: onOpenUsagePage)
                         .layoutPriority(1)
                     Spacer()
-                    // The header's level is the bar entry's, cross-window
-                    // rules included (spec 030 FR-005).
-                    HeadlineHeaderText(header: snapshot.flatMap {
-                        HeadlineWindow.claudeHeader(headline, entry: entry, thresholds: thresholds, direction: direction,
-                                                    now: $0.generatedAt)
-                    })
-                    .layoutPriority(1)
+                    HeadlineHeaderText(header: headline?.header(direction: direction, showResetCountdown: showResetCountdown,
+                                                                now: now))
+                        .layoutPriority(1)
                 }
                 // With the first window row, the `tickets` shot: the gift
                 // glyphs next to the name (spec 033 FR-008, card pair with
                 // spec 041).
                 .shotContainer(shotIndex == 0 ? "agenttacho.claudeHeader" : nil)
+                if let note = headline?.overrideNote {
+                    SectionNotesView(notes: [SectionNote(text: note, style: .neutral)])
+                }
                 if let status {
                     // One row per window in the list's order; a window the
                     // answer does not contain gets no row (spec 040 FR-006).
                     // Windows whose reset passed show 0% without a reset
                     // text (spec 010 FR-016); a window that never started
                     // reads "not started" (spec 025 FR-008).
-                    // A click on a row makes it the headline window; the
-                    // `●` follows the resolved headline, so a click on its
-                    // row after a fallback clears the choice (spec 027
-                    // FR-001, FR-002, US3 scenario 3). The `glance` shot
-                    // shows the 7-day row with its note (spec 025 FR-035,
-                    // spec 031 FR-006).
+                    // A click sets the preferred row, even during a
+                    // threshold override (spec 046 FR-005).
                     ForEach(status.windows, id: \.identity) { window in
                         let fetchedWithReset = entry?.status?.window(window.identity)?.resetsAt != nil
-                        let isHeadline = headline.claudeWindow == window.identity
+                        let isHeadline = headline?.preferred.claudeWindow == window.identity
+                        let isShown: Bool? = headline?.isOverride == true ? headline?.shown.claudeWindow == window.identity : nil
                         let select = { onSelect(HeadlineWindow.choice(forClaude: window.identity, status: entry?.status)) }
                         Group {
                             if window.isModelLimit {
                                 ModelLimitRow(limit: window, fetchedWithReset: fetchedWithReset, bar: bar(window), times: times,
-                                              direction: direction, isHeadline: isHeadline, isDefaultWindow: headline.isDefault,
+                                              direction: direction, isHeadline: isHeadline, isShownDuringOverride: isShown,
+                                              isDefaultWindow: headline?.preferred.isDefault ?? true,
                                               onSelect: select)
                             } else {
                                 WindowRow(window: window, fetchedWithReset: fetchedWithReset, bar: bar(window), times: times,
-                                          direction: direction, isHeadline: isHeadline, isDefaultWindow: headline.isDefault,
+                                          direction: direction, isHeadline: isHeadline, isShownDuringOverride: isShown,
+                                          isDefaultWindow: headline?.preferred.isDefault ?? true,
                                           onSelect: select)
                             }
                         }
@@ -795,6 +800,7 @@ struct ModelLimitRow: View {
     let direction: DisplayDirection
     /// The headline marker and click of spec 027 (see `LimitRowLayout`).
     var isHeadline: Bool? = nil
+    var isShownDuringOverride: Bool? = nil
     var isDefaultWindow = false
     var onSelect: (() -> Void)? = nil
 
@@ -803,7 +809,8 @@ struct ModelLimitRow: View {
         LimitRowLayout(name: limit.name, nameHelp: limit.nameHelp,
                        percent: PercentFormatter.rounded(limit.utilizationPercent), bar: bar,
                        resetsAt: limit.resetsAt, observedWithReset: fetchedWithReset, times: times, direction: direction,
-                       isHeadline: isHeadline, isDefaultWindow: isDefaultWindow, onSelect: onSelect)
+                       isHeadline: isHeadline, isShownDuringOverride: isShownDuringOverride,
+                       isDefaultWindow: isDefaultWindow, onSelect: onSelect)
     }
 }
 
@@ -821,13 +828,15 @@ struct WindowRow: View {
     let direction: DisplayDirection
     /// The headline marker and click of spec 027 (see `LimitRowLayout`).
     var isHeadline: Bool? = nil
+    var isShownDuringOverride: Bool? = nil
     var isDefaultWindow = false
     var onSelect: (() -> Void)? = nil
 
     var body: some View {
         LimitRowLayout(name: window.name, percent: PercentFormatter.rounded(window.utilizationPercent), bar: bar,
                        resetsAt: window.resetsAt, observedWithReset: fetchedWithReset, times: times, direction: direction,
-                       isHeadline: isHeadline, isDefaultWindow: isDefaultWindow, onSelect: onSelect)
+                       isHeadline: isHeadline, isShownDuringOverride: isShownDuringOverride,
+                       isDefaultWindow: isDefaultWindow, onSelect: onSelect)
     }
 }
 
@@ -872,6 +881,7 @@ struct LimitRowLayout: View {
     /// True on the account's headline row, false on its other window rows,
     /// nil outside a subscription section (no marker slot).
     var isHeadline: Bool? = nil
+    var isShownDuringOverride: Bool? = nil
     /// True when the account's headline is its default window, which dims
     /// the headline row's `●` (spec 027 FR-002, amendment 2026-10-19).
     var isDefaultWindow = false
@@ -888,7 +898,8 @@ struct LimitRowLayout: View {
 
     private var text: RowText {
         RowText.window(name: name, percent: percent, direction: direction, resetsAt: resetsAt, observedWithReset: observedWithReset,
-                       limitReached: limitReached, bar: bar, times: times, isHeadline: isHeadline == true)
+                       limitReached: limitReached, bar: bar, times: times, isHeadline: isHeadline == true,
+                       isShownDuringOverride: isShownDuringOverride)
     }
 
     var body: some View {
@@ -925,7 +936,8 @@ struct LimitRowLayout: View {
         .headlineSwitch(enabled: isHeadline != nil, isHovered: $isHovered) { onSelect?() }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(text.accessibilityLabel)
-        .headlineAccessibility(enabled: isHeadline != nil, isSelected: isHeadline == true) { onSelect?() }
+        .headlineAccessibility(enabled: isHeadline != nil, isSelected: isHeadline == true,
+                               isOverride: isShownDuringOverride != nil) { onSelect?() }
     }
 
     /// Name, percent and reset text on one line, the bar below (spec 025
@@ -978,10 +990,10 @@ extension View {
     /// selected state of the headline row (spec 027 FR-003); unchanged when
     /// `enabled` is false.
     @ViewBuilder
-    func headlineAccessibility(enabled: Bool, isSelected: Bool, action: @escaping () -> Void) -> some View {
+    func headlineAccessibility(enabled: Bool, isSelected: Bool, isOverride: Bool, action: @escaping () -> Void) -> some View {
         if enabled {
             accessibilityAddTraits(isSelected ? .isSelected : [])
-                .accessibilityAction(named: "Show in menu bar", action)
+                .accessibilityAction(named: Text(isOverride ? "Prefer in menu bar" : "Show in menu bar"), action)
         } else {
             self
         }
@@ -1399,7 +1411,7 @@ struct CodexPlanSection: View {
     let account: Account
     let entry: TokenAccountEntry?
     let limits: CodexLimitsEntry?
-    /// The snapshot's time, so reset windows show 0% (FR-010).
+    /// The presentation time shared with the bar (spec 046 FR-008).
     let now: Date?
     /// For the windows' pace readings (spec 025 FR-030).
     let snapshot: UsageSnapshot?
@@ -1407,9 +1419,9 @@ struct CodexPlanSection: View {
     let times: TimeText
     /// Used or remaining, for the percents and the bars (spec 030 FR-009).
     let direction: DisplayDirection
-    /// The window the header and the bar entry follow, nil without windows;
-    /// its row carries the `●` (spec 027 FR-002, FR-008).
-    let headline: ResolvedHeadline?
+    let showResetCountdown: Bool
+    /// The preferred and shown windows (spec 046 FR-004, FR-005).
+    let headline: SubscriptionHeadline?
     /// Stores the choice of a clicked window row (spec 027 FR-001).
     let onSelect: (HeadlineChoice?) -> Void
     /// Closes the dropdown after a gift glyph opened the usage page (spec
@@ -1437,32 +1449,36 @@ struct CodexPlanSection: View {
                                   onOpen: onOpenUsagePage)
                     .layoutPriority(1)
                 Spacer()
-                // The header's level is the bar entry's, any reached limit
-                // included (spec 030 FR-005).
                 Group {
-                    if let limits, let now, let header = HeadlineWindow.codexHeader(headline, entry: limits, thresholds: thresholds,
-                                                                                              direction: direction, now: now) {
-                        HeadlineHeaderText(header: header)
+                    if let headline {
+                        HeadlineHeaderText(header: headline.header(direction: direction, showResetCountdown: showResetCountdown,
+                                                                    now: now))
                     } else if limits == nil {
                         Text("…").foregroundStyle(colors.secondary)
                     }
                 }
                 .layoutPriority(1)
             }
+            if let note = headline?.overrideNote {
+                SectionNotesView(notes: [SectionNote(text: note, style: .neutral)])
+            }
             if let limits, let now {
                 // Each window's bar from its pace reading at the observation
                 // time (spec 011 FR-002, spec 025 FR-030). A click on a row
                 // makes it the headline window (spec 027 FR-001).
                 let windows = limits.windows(now: now)
-                let headlineIndex = headline.flatMap { HeadlineWindow.codexHeadlineIndex($0, windows: windows) }
+                let headlineIndex = headline.flatMap { HeadlineWindow.codexHeadlineIndex($0.preferred, windows: windows) }
                 ForEach(Array(windows.enumerated()), id: \.element.name) { index, window in
+                    let reading = window.resetsAt.flatMap { _ in snapshot?.paceReading(for: .codex(account.id, window.name)) }
                     CodexWindowRow(window: window,
                                    fetchedWithReset: limits.observedWithReset(window.name),
                                    bar: RowBar.make(usedPercent: window.usedPercent, limitReached: window.limitReached,
                                                     thresholds: thresholds, direction: direction,
-                                                    reading: snapshot?.paceReading(for: .codex(account.id, window.name))),
+                                                    reading: reading),
                                    times: times, direction: direction,
-                                   isHeadline: index == headlineIndex, isDefaultWindow: headline?.isDefault ?? true,
+                                   isHeadline: index == headlineIndex,
+                                   isShownDuringOverride: headline?.isOverride == true ? index == headline?.shownCodexIndex : nil,
+                                   isDefaultWindow: headline?.preferred.isDefault ?? true,
                                    onSelect: { onSelect(HeadlineWindow.choice(forCodex: window.name, entry: limits, now: now)) })
                 }
                 stateLine(limits)
@@ -1500,6 +1516,7 @@ struct CodexWindowRow: View {
     let direction: DisplayDirection
     /// The headline marker and click of spec 027 (see `LimitRowLayout`).
     var isHeadline: Bool? = nil
+    var isShownDuringOverride: Bool? = nil
     var isDefaultWindow = false
     var onSelect: (() -> Void)? = nil
 
@@ -1507,7 +1524,8 @@ struct CodexWindowRow: View {
         LimitRowLayout(name: window.name, percent: PercentFormatter.rounded(window.usedPercent), bar: bar,
                        resetsAt: window.resetsAt, observedWithReset: fetchedWithReset,
                        limitReached: window.limitReached, times: times, direction: direction,
-                       isHeadline: isHeadline, isDefaultWindow: isDefaultWindow, onSelect: onSelect)
+                       isHeadline: isHeadline, isShownDuringOverride: isShownDuringOverride,
+                       isDefaultWindow: isDefaultWindow, onSelect: onSelect)
     }
 }
 

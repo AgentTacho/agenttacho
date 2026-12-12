@@ -21,16 +21,26 @@ public struct LevelThresholds: Equatable, Sendable {
 
     /// The level of `usedPercent` and whether it comes from a real limit
     /// (FR-002, FR-003, FR-004), decided together so the accessibility
-    /// words cannot drift from the level. A real limit is `atRealLimit` (a
-    /// reached Codex limit, a full Claude 7-day window while another
-    /// headline is chosen) or a used value at or above 100%; it is critical
-    /// even without a value, since a reached limit is never hidden.
+    /// words cannot drift from the level. A real limit is an explicit
+    /// `atRealLimit` or a used value at or above 100%. It is critical even
+    /// without a percent. Subscription displays use their unrounded
+    /// utilization to decide whether the limit is real (spec 046 FR-002).
     /// Otherwise critical at or above the critical threshold (critical wins
     /// when both thresholds are equal), warning at or above the warning
     /// threshold, normal below it or without a value.
     public func decide(usedPercent: Int?, atRealLimit: Bool = false) -> LevelDecision {
-        if atRealLimit || (usedPercent ?? 0) >= 100 { return LevelDecision(level: .critical, overLimit: true) }
-        guard let used = usedPercent else { return LevelDecision(level: .normal, overLimit: false) }
+        decide(roundedPercent: usedPercent, atRealLimit: atRealLimit || (usedPercent ?? 0) >= 100)
+    }
+
+    /// Spec 046 FR-002: rounding a window to 100% does not make it a real limit.
+    func decide(utilization: Double, limitReached: Bool) -> LevelDecision {
+        let percent = utilization.isFinite ? PercentFormatter.rounded(utilization) : nil
+        return decide(roundedPercent: percent, atRealLimit: limitReached || (percent != nil && utilization >= 100))
+    }
+
+    private func decide(roundedPercent: Int?, atRealLimit: Bool) -> LevelDecision {
+        if atRealLimit { return LevelDecision(level: .critical, overLimit: true) }
+        guard let used = roundedPercent else { return LevelDecision(level: .normal, overLimit: false) }
         if used >= critical { return LevelDecision(level: .critical, overLimit: false) }
         return LevelDecision(level: used >= warning ? .warning : .normal, overLimit: false)
     }

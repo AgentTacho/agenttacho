@@ -8,6 +8,8 @@ public struct CoverageReport: Sendable {
     public let levels: Set<BarLevel>
     /// `↗` and `↑` markers in the bar after the last frame.
     public let markers: Set<String>
+    /// Pace markers at launch, before the scripted threshold changes (spec 046 FR-011).
+    public let initialMarkers: Set<String>
     /// Pace states of the dropdown's rows after the last frame, as their
     /// bar ticks and notes show them (spec 025 FR-002): `onPace`, `behind`,
     /// `ahead`.
@@ -40,6 +42,8 @@ public struct CoverageReport: Sendable {
     /// The name of each Claude and Codex subscription's headline row, the
     /// row with the `●`, by account id (spec 027 FR-002, FR-015).
     public let headlineRows: [String: String]
+    /// Temporarily shown windows whose preferred row keeps the dot (spec 046 FR-011).
+    public let headlineOverrides: [String: String]
     /// The names of the rows each Claude section shows, in order, by
     /// account id: one per window the latest values contain (spec 040
     /// FR-006, FR-020).
@@ -122,6 +126,8 @@ public enum ScenarioCoverage {
         let configuration = scenario.configuration
         var tracker = ThresholdTracker()
         var snapshot = await coordinator.refreshAndWait(trigger: .launch)
+        let initialItems = BarLayout.segments(snapshot: snapshot, configuration: configuration)
+        let initialMarkers = Set(initialItems.compactMap(\.runOutGlyph))
         var crossings = tracker.observe(snapshot: snapshot, configuration: configuration)
         for date in DemoSetup.frameRefreshDates(scenario, launch: launch) {
             clock.set(date)
@@ -135,7 +141,8 @@ public enum ScenarioCoverage {
                                                    overrides: configuration.priceOverrides)
         // The markers as the bar draws them.
         let markers = Set(BarPresentation.entries(items, settings: configuration.levelDisplay).compactMap(\.runOutMarker))
-        return CoverageReport(levels: Set(items.map(\.level)), markers: markers,
+        let headlines = subscriptionHeadlines(snapshot, configuration: configuration)
+        return CoverageReport(levels: Set(items.map(\.level)), markers: markers, initialMarkers: initialMarkers,
                               paceStates: paceStates(snapshot), incompleteOwners: incomplete(snapshot, configuration: configuration),
                               harnesses: harnesses(snapshot),
                               attentionRows: attentionRows(snapshot),
@@ -145,7 +152,8 @@ public enum ScenarioCoverage {
                               memberDisplays: memberDisplays(snapshot, configuration: configuration),
                               barTags: Dictionary(uniqueKeysWithValues: items.compactMap { item in item.tag.map { (item.id, $0) } }),
                               barValues: Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0.value) }),
-                              headlineRows: headlineRows(snapshot, configuration: configuration),
+                              headlineRows: headlines.mapValues(\.preferred.rowName),
+                              headlineOverrides: headlines.filter { $0.value.isOverride }.mapValues(\.shown.rowName),
                               claudeRows: snapshot.subscriptions.compactMapValues { entry in
                                   entry.status?.effective(now: snapshot.generatedAt).windows.map(\.name)
                               },
@@ -256,25 +264,26 @@ public enum ScenarioCoverage {
         return rows
     }
 
-    /// The headline row of every Claude and Codex subscription, resolved as
-    /// the dropdown resolves it (spec 027 FR-006); a Codex plan without
-    /// windows has none.
-    static func headlineRows(_ snapshot: UsageSnapshot, configuration: Configuration) -> [String: String] {
-        var rows: [String: String] = [:]
+    /// The subscription sections use the same presentation as the app (spec 046 FR-011).
+    private static func subscriptionHeadlines(_ snapshot: UsageSnapshot, configuration: Configuration)
+        -> [String: SubscriptionHeadline] {
+        var headlines: [String: SubscriptionHeadline] = [:]
         for account in configuration.accounts {
             switch account.kind {
             case .subscription(let settings):
-                rows[account.id] = HeadlineWindow.claude(accountId: account.id, status: snapshot.subscriptions[account.id]?.status,
-                                                         choice: settings.headlineWindow, now: snapshot.generatedAt).rowName
+                headlines[account.id] = HeadlineWindow.claudePresentation(accountId: account.id, entry: snapshot.subscriptions[account.id],
+                                                                         choice: settings.headlineWindow, thresholds: settings.thresholds,
+                                                                         now: snapshot.generatedAt)
             case .codexSubscription(let settings):
-                rows[account.id] = snapshot.codexLimits[account.id].flatMap {
-                    HeadlineWindow.codex(accountId: account.id, entry: $0, choice: settings.headlineWindow, now: snapshot.generatedAt)
-                }?.rowName
+                headlines[account.id] = snapshot.codexLimits[account.id].flatMap {
+                    HeadlineWindow.codexPresentation(accountId: account.id, entry: $0, choice: settings.headlineWindow,
+                                                     thresholds: settings.thresholds, now: snapshot.generatedAt)
+                }
             case .tokenBased:
                 continue
             }
         }
-        return rows
+        return headlines
     }
 
     /// Every group's member lines and member tables by group name, from the
