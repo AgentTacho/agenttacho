@@ -17,6 +17,9 @@ public struct ScanWorkers: Sendable {
     public let qos: DispatchQoS.QoSClass
     /// Test hook, called on the worker before each job.
     let beforeJob: (@Sendable (Int) -> Void)?
+    /// Test hook: submits one helper item; nil submits it to the global
+    /// queue at `qos` (issue #12).
+    let submitHelper: (@Sendable (@escaping @Sendable () -> Void) -> Void)?
 
     /// Half the active cores, at least one and at most four. The
     /// worker-count step measured 2, 3 and 4 workers (BENCHMARK.md, step D):
@@ -30,10 +33,12 @@ public struct ScanWorkers: Sendable {
 
     /// `count` is clamped to `1...activeProcessorCount` (FR-017).
     public init(count: Int = ScanWorkers.defaultCount, qos: DispatchQoS.QoSClass = .utility,
-                beforeJob: (@Sendable (Int) -> Void)? = nil) {
+                beforeJob: (@Sendable (Int) -> Void)? = nil,
+                submitHelper: (@Sendable (@escaping @Sendable () -> Void) -> Void)? = nil) {
         self.count = min(max(1, count), max(1, ProcessInfo.processInfo.activeProcessorCount))
         self.qos = qos
         self.beforeJob = beforeJob
+        self.submitHelper = submitHelper
     }
 
     /// Runs `work` on the global queue of the calling task's priority and
@@ -59,11 +64,13 @@ public struct ScanWorkers: Sendable {
     /// thread, lowered to `qos` while it runs jobs and set back to its own
     /// priority before it returns. So a user-initiated refresh does not lift
     /// the parsing, and the caller's own work after `forEach` keeps its
-    /// priority. The calling thread runs jobs too, so the jobs finish even
-    /// when no helper thread is given out, as for a caller on a blocked
-    /// cooperative pool. Each thread takes the next index from a
-    /// lock-protected cursor until none is left. Returns when every job is
-    /// done, at once for zero jobs. Each job runs in its own autorelease
+    /// priority. Each thread takes the next index from a lock-protected
+    /// cursor until none is left. The calling thread runs jobs too, and
+    /// `forEach` waits only for helpers that took the body before the
+    /// caller closed the slot, so it returns even when no helper item gets
+    /// a thread, as for callers that fill the cooperative pool (issue #12).
+    /// Returns when every job is done and every helper that entered has
+    /// left, at once for zero jobs. Each job runs in its own autorelease
     /// pool: a dispatch thread drains its pool only when its work item ends,
     /// so the file buffers Foundation autoreleases would otherwise pile up
     /// over a whole scan (spec 039 SC-003).
@@ -74,25 +81,42 @@ public struct ScanWorkers: Sendable {
         let cursor = JobCursor(order)
         let beforeJob = beforeJob
         withoutActuallyEscaping(body) { body in
-            // The helpers finish before `forEach` returns (the group wait),
-            // so `body` does not outlive this call.
-            let shared = UncheckedSendableBox(body)
-            let run: @Sendable () -> Void = {
-                while let index = cursor.next() {
-                    beforeJob?(index)
-                    autoreleasepool { shared.value(index) }
+            // The slot is the helpers' only path to `body`, and the caller
+            // clears it before returning, so `body` does not outlive this
+            // call, not even in a helper item that has not started yet.
+            let slot = HelperSlot(body)
+            let helper: @Sendable () -> Void = {
+                var entered = false
+                // `body` ends with this block, before `leave()` lets the
+                // caller return.
+                if let body = slot.enter() {
+                    entered = true
+                    Self.drain(cursor, beforeJob: beforeJob, body: body)
                 }
+                if entered { slot.leave() }
             }
-            let group = DispatchGroup()
             for _ in 0..<(min(count, jobs) - 1) {
-                DispatchQueue.global(qos: qos).async(group: group, qos: DispatchQoS(qosClass: qos, relativePriority: 0),
-                                                     flags: .enforceQoS, execute: run)
+                if let submitHelper {
+                    submitHelper(helper)
+                } else {
+                    DispatchQueue.global(qos: qos).async(qos: DispatchQoS(qosClass: qos, relativePriority: 0),
+                                                         flags: .enforceQoS, execute: helper)
+                }
             }
             let own = qos_class_self()
             let lowered = own.rawValue > qos.rawValue.rawValue && pthread_set_qos_class_self_np(qos.rawValue, 0) == 0
-            run()
+            Self.drain(cursor, beforeJob: beforeJob, body: body)
             if lowered { pthread_set_qos_class_self_np(own, 0) }
-            group.wait()
+            slot.closeAndWait()
+        }
+    }
+
+    /// Runs jobs from `cursor` until none is left, each in its own
+    /// autorelease pool after `beforeJob`.
+    private static func drain(_ cursor: JobCursor, beforeJob: (@Sendable (Int) -> Void)?, body: (Int) -> Void) {
+        while let index = cursor.next() {
+            beforeJob?(index)
+            autoreleasepool { body(index) }
         }
     }
 }
@@ -115,15 +139,52 @@ private final class JobCursor: @unchecked Sendable {
     }
 }
 
+/// Hands `forEach`'s body to the helper items that start while the caller
+/// still runs jobs, and counts them, so the caller waits only for helpers
+/// that entered, never for items that got no thread (issue #12). The
+/// compiler checks nothing: the body runs on several threads at once, each
+/// with its own index, so it must be safe for that.
+private final class HelperSlot: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var body: ((Int) -> Void)?
+    private var inside = 0
+
+    init(_ body: @escaping (Int) -> Void) {
+        self.body = body
+    }
+
+    /// The body, counting the helper in; nil once the caller closed the
+    /// slot, and then the helper must run no job.
+    func enter() -> ((Int) -> Void)? {
+        condition.lock(); defer { condition.unlock() }
+        guard let body else { return nil }
+        inside += 1
+        return body
+    }
+
+    /// Counts out a helper that entered; it holds no reference to the
+    /// body any more.
+    func leave() {
+        condition.lock(); defer { condition.unlock() }
+        inside -= 1
+        condition.broadcast()
+    }
+
+    /// Lets no further helper in, then waits for those inside to leave.
+    func closeAndWait() {
+        condition.lock(); defer { condition.unlock() }
+        body = nil
+        while inside > 0 { condition.wait() }
+    }
+}
+
 /// Carries a value that is not `Sendable` to a dispatch thread; the compiler
-/// checks nothing, the user guarantees one of two contracts:
-/// - Exclusive hand-off: the owner does not touch the value until the
-///   offloaded work has returned. `offload` carries its work and result so,
-///   and `SessionLogSource` its `LogIndex`: its `scanning` flag makes every
-///   other `collect` wait and defers `resetForEarlierWindow()`, so nothing
-///   else reaches the index while the update runs (spec 039 research R7).
-/// - Concurrent calls: `forEach` calls its `body` on several threads at
-///   once, each with its own index, so `body` must be safe for that.
+/// checks nothing, the user guarantees an exclusive hand-off: the owner does
+/// not touch the value until the offloaded work has returned. `offload`
+/// carries its work and result so, and `SessionLogSource` its `LogIndex`:
+/// its `scanning` flag makes every other `collect` wait and defers
+/// `resetForEarlierWindow()`, so nothing else reaches the index while the
+/// update runs (spec 039 research R7).
 final class UncheckedSendableBox<Value>: @unchecked Sendable {
     let value: Value
 

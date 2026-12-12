@@ -151,6 +151,55 @@ final class ConcurrencyMeter: @unchecked Sendable {
         #expect(seen.values.allSatisfy { $0 == expected }, "\(seen.values)")
     }
 
+    /// Issue #12: helper items that get no thread do not keep `forEach`
+    /// from returning; the calling thread runs every job, and an item that
+    /// starts after the return runs none.
+    @Test func helpersThatNeverStartDoNotBlockTheReturn() {
+        let held = LockedLog<@Sendable () -> Void>()
+        let starts = LockedLog<Int>()
+        let log = LockedLog<Int>()
+        let workers = ScanWorkers(count: 3, beforeJob: { starts.append($0) }, submitHelper: { held.append($0) })
+        workers.forEach(jobs: 10, weight: { _ in 1 }) { log.append($0) }
+        #expect(log.values.sorted() == Array(0..<10))
+        #expect(held.values.count == 2)
+        for item in held.values { item() }
+        #expect(log.values.count == 10)
+        #expect(starts.values.count == 10)
+    }
+
+    /// A helper that took a job is waited for: the caller's job holds until
+    /// the helper's job has started, the helper's job outlasts it, and
+    /// `forEach` returns with both done (issue #12).
+    @Test func waitsForAHelperStillRunningAJob() {
+        let caller = pthread_mach_thread_np(pthread_self())
+        let helperStarted = DispatchSemaphore(value: 0)
+        let log = LockedLog<Int>()
+        let workers = ScanWorkers(count: 2, beforeJob: { _ in
+            if pthread_mach_thread_np(pthread_self()) == caller {
+                _ = helperStarted.wait(timeout: .now() + 10)
+            } else {
+                helperStarted.signal()
+            }
+        }, submitHelper: { Thread.detachNewThread($0) })
+        workers.forEach(jobs: 2, weight: { _ in 1 }) { index in
+            if pthread_mach_thread_np(pthread_self()) != caller { usleep(100_000) }
+            log.append(index)
+        }
+        #expect(log.values.sorted() == [0, 1])
+    }
+
+    /// Many short runs on the global queue, where helpers start before,
+    /// during and after the caller's share: every run returns with all its
+    /// jobs done, without a trap or a hang (issue #12).
+    @Test func manyShortRunsReturnCleanly() {
+        let workers = ScanWorkers(count: 4)
+        for _ in 0..<500 {
+            let log = LockedLog<Int>()
+            workers.forEach(jobs: 4, weight: { _ in 1 }) { log.append($0) }
+            #expect(log.values.count == 4)
+        }
+    }
+
     @Test func theDefaultCountAndTheClamp() {
         let cores = ProcessInfo.processInfo.activeProcessorCount
         // At most 4: the worker-count step of BENCHMARK.md (step D) found
