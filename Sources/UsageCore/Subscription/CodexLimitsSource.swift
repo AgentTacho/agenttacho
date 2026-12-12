@@ -523,7 +523,12 @@ public actor CodexLimitsSource: EndpointGatedSource, SavedValuesSource {
             return episodes.isRetryDue(accountId, now: now) ? .fetch : .notDue
         case .local:
             return .notDue
-        case .manual, .wake, .settings, .retry, .launch, .dropdownOpen, .idleReturn:
+        case .retry:
+            // This shared retry is scheduled by the Claude endpoint policy.
+            // Codex owns its rate-limit and quick-retry gates, so a Claude
+            // retry must not refetch a healthy Codex home.
+            return .notDue
+        case .manual, .wake, .settings, .launch, .dropdownOpen, .idleReturn:
             // The dropdown-open and return-from-idle refreshes are spaced
             // per home like wake (spec 016 FR-011, FR-012, research R6).
             if let last = gate.lastFetchAt, now.timeIntervalSince(last) < Self.minimumSpacing {

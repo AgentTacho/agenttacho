@@ -75,12 +75,19 @@ import Testing
         #expect(isReuse(policy.decide(.wake, now: t0.addingTimeInterval(300)), prefix: "rate limited until"))
     }
 
-    @Test func retryAfterZeroDoesNotLeaveABlock() {
+    /// The usage service sends `Retry-After: 0` with its 429s, and a retry
+    /// right away was refused again every time (observed 2026-12-06 to
+    /// 2026-12-11). A wait of 0 counts as absent: the backoff applies and
+    /// keeps doubling.
+    @Test func retryAfterZeroCountsAsAbsent() {
         var policy = EndpointPolicy(refreshInterval: 300)
         _ = policy.decide(.launch, now: t0)
         let retryAt = policy.record(.rateLimited(retryAfter: 0), now: t0)
-        #expect(retryAt == t0)
-        #expect(policy.decide(.retry, now: t0.addingTimeInterval(1)) == .fetch)
+        #expect(retryAt == t0.addingTimeInterval(60))
+        #expect(isReuse(policy.decide(.retry, now: t0.addingTimeInterval(1)), prefix: "rate limited until"))
+        #expect(policy.decide(.retry, now: t0.addingTimeInterval(60)) == .fetch)
+        _ = policy.record(.rateLimited(retryAfter: 0), now: t0.addingTimeInterval(60))
+        #expect(policy.blockedUntil == t0.addingTimeInterval(180))
     }
 
     @Test func backoffDoublesAndCapsAtTheRefreshInterval() {

@@ -70,7 +70,8 @@ public struct EndpointPolicy: Equatable, Sendable {
     /// Minimum time between endpoint calls for `manual`, `wake`, `settings`,
     /// `dropdownOpen` and `idleReturn` (spec 016 FR-011, FR-012).
     public static let minimumSpacing: TimeInterval = 60
-    /// First backoff after a 429 without `Retry-After`; doubles per consecutive 429.
+    /// First backoff after a 429 without `Retry-After` or with a wait of 0;
+    /// doubles per consecutive 429.
     public static let defaultBackoff: TimeInterval = 60
 
     /// Caps the backoff; the coordinator updates it from the configuration.
@@ -142,7 +143,11 @@ public struct EndpointPolicy: Equatable, Sendable {
             let cap = max(refreshInterval, Self.defaultBackoff)
             let backoff = min(Self.defaultBackoff * pow(2, Double(consecutiveRateLimits)), cap)
             consecutiveRateLimits += 1
-            let until = now.addingTimeInterval(retryAfter ?? backoff)
+            // A wait of 0 counts as absent: the usage service sends
+            // `Retry-After: 0` with its 429s, and a retry right away was
+            // refused again every time (observed 2026-12-06 to 2026-12-11).
+            let wait = retryAfter.flatMap { $0 > 0 ? $0 : nil } ?? backoff
+            let until = now.addingTimeInterval(wait)
             blockedUntil = until
             guard !retryUsed else { return nil }
             retryUsed = true

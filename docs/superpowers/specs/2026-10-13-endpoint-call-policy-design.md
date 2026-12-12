@@ -21,7 +21,7 @@ Status: approved in brainstorming, awaiting spec review
 |---|---|
 | Triggers that may call the endpoint | Timer, launch, wake from sleep, "Refresh now", settings edits that change subscription accounts |
 | Spacing | "Refresh now", wake and subscription-relevant settings edits skip the call when the last attempt is under 60 s old |
-| After HTTP 429 | Block every call until `Retry-After` (60 s if absent, doubling on consecutive 429s, capped at the refresh interval), then retry once |
+| After HTTP 429 | Block every call until `Retry-After` (60 s if absent or 0, doubling on consecutive 429s, capped at the refresh interval), then retry once |
 | Scope of a block | One block for all subscription accounts (they are fetched together) |
 | Persistence | None. Every launch fetches; nothing about fetches or blocks is stored on disk (spec 010 now saves fetch results, see below) |
 | Approach | A pure `EndpointPolicy` value type decides per trigger; the coordinator applies the decision and owns the retry task |
@@ -48,14 +48,14 @@ A value type in `Sources/UsageCore/Snapshot/EndpointPolicy.swift` with no actors
 **`record(outcome:now:) -> Date?`** after each fetch; returns a retry time or nil:
 
 - `success`: `lastAttemptAt = now`, clear `blockedUntil`, `consecutiveRateLimits = 0`.
-- `rateLimited(retryAfter)`: `lastAttemptAt = now`, `blockedUntil = now + (retryAfter ?? min(60 * 2^consecutiveRateLimits, refreshInterval))`, increment `consecutiveRateLimits`. If `retryUsed` is false, set it and return `blockedUntil`.
+- `rateLimited(retryAfter)`: `lastAttemptAt = now`, `blockedUntil = now + (retryAfter ?? min(60 * 2^consecutiveRateLimits, refreshInterval))`, where a `retryAfter` of 0 counts as absent (the usage service sends `Retry-After: 0` with its 429s, and a retry right away was refused again every time), increment `consecutiveRateLimits`. If `retryUsed` is false, set it and return `blockedUntil`.
 - `otherError`: `lastAttemptAt = now`, no block.
 
 Constants: `minimumSpacing = 60 s`, `defaultBackoff = 60 s`.
 
 ## Wiring
 
-**`UsageEndpointClient`:** HTTP 429 throws `UsageEndpointError.rateLimited(retryAfter: TimeInterval?)`. `Retry-After` is parsed as delta-seconds or HTTP-date; an unparsable value counts as absent. Other non-200 statuses still throw `.httpStatus(code)`. The description stays "usage endpoint returned HTTP 429", plus the wait when known.
+**`UsageEndpointClient`:** HTTP 429 throws `UsageEndpointError.rateLimited(retryAfter: TimeInterval?)`. `Retry-After` is parsed as delta-seconds or HTTP-date; an unparsable value counts as absent. Other non-200 statuses still throw `.httpStatus(code)`. The description stays "usage endpoint returned HTTP 429", plus the wait when known and above 0.
 
 **`SubscriptionSource`:** no policy. `SubscriptionEntry` gains `fetchOutcome: FetchOutcome?`, nil when no request was made (not signed in, credentials expired, credential read failed).
 
@@ -86,8 +86,8 @@ Constants: `minimumSpacing = 60 s`, `defaultBackoff = 60 s`.
 
 Swift Testing via `make test`.
 
-- `EndpointPolicyTests`: each rule of `decide` in order; a `scheduled` trigger inside a block returns `retryAt` once per period; backoff 60, 120, 240 capped at the interval; `Retry-After` over backoff; one retry per scheduled period; `retry` after success is reused; backwards-clock guard; `scheduled` resets `retryUsed`.
-- `UsageEndpointClientTests` (`StubURLProtocol`): 429 with delta-seconds, with HTTP-date, without header, with an unparsable header.
+- `EndpointPolicyTests`: each rule of `decide` in order; a `scheduled` trigger inside a block returns `retryAt` once per period; backoff 60, 120, 240 capped at the interval; `Retry-After` over backoff; `Retry-After: 0` counts as absent; one retry per scheduled period; `retry` after success is reused; backwards-clock guard; `scheduled` resets `retryUsed`.
+- `UsageEndpointClientTests` (`StubURLProtocol`): 429 with delta-seconds, with HTTP-date, without header, with an unparsable header, with a wait of 0 (no wait in the description).
 - `SubscriptionSourceTests`: `fetchOutcome` for success, 429, network error, not signed in (nil), two accounts with mixed outcomes.
 - `RefreshCoordinatorTests` (fake network source with call counter, injectable clock): `.manual` twice within 60 s makes one call; `.local` makes none; a 429 schedules exactly one retry at the block end; a `scheduled` trigger inside a block reuses and the entry is stale; the pending-trigger merge keeps the strongest; reused results drop removed accounts.
 - `ConfigurationTests`: `needsNetworkRefresh` false for price override, budget, log directory, marker, label and threshold edits; true for adding or removing a subscription account, changing its credential directory, or changing the alignment account.
