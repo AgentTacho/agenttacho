@@ -1,6 +1,6 @@
 # Brainstorm Overview
 
-Last updated: 2026-11-13
+Last updated: 2026-12-12
 
 ## Sessions
 
@@ -12,6 +12,7 @@ Last updated: 2026-11-13
 | 36 | 2026-10-23 | nsmenu-dropdown | active | - | - |
 | 44 | 2026-11-10 | no-limit-groups | active | - | - |
 | 45 | 2026-11-12 | claude-automode-classifier-usage | active | - | - |
+| 46 | 2026-12-12 | severe-window-countdown | active | - | - |
 
 ## Open Threads
 - Native form of each footer part in the NSMenu (status row, update line, source error lines) (from #36)
@@ -31,6 +32,11 @@ Last updated: 2026-11-13
 - Whether `classifierModel` matches the main-request model string for pricing and per-model rows (from #45)
 - Retention of classifier records when a working directory is deleted (from #45)
 - Pending Slack "after" reading and the larger run's unexplained request excess (from #45)
+- Dropdown marker for a header that follows a threshold switch while the ● sits on another row (from #46)
+- Click on a row while a threshold switch is active: stored, but the bar does not change (from #46)
+- Tie-break between higher percent and latest reset when several windows are at the limit (from #46)
+- Countdown edge formats (whole days, under a minute, reset passed before the next refresh) and entry width while ticking (from #46)
+- Countdown for a reached Codex limit below 100%, setting key name, and whether the countdown earns a landing page card now (from #46)
 
 ## Parked Ideas
 - Translucent dropdown (#35)
