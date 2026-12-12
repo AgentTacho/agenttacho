@@ -15,6 +15,15 @@ test_recipes_do_not_contain_variable_values() {
     done
 }
 
+# Issue #12: the suites that assert wall-clock limits are skipped by the
+# parallel run and run afterwards on their own, one test at a time.
+test_test_runs_the_timing_suites_alone() {
+    local out
+    out="$(make -s -n -C "$REPO_ROOT" test 2>&1)" || fail "make -n test failed: $out"
+    assert_contains "$out" '--skip "ClassifierStepTimingTests|MatchRuntimeTests"'
+    assert_contains "$out" '--skip-build --no-parallel --filter "ClassifierStepTimingTests|MatchRuntimeTests"'
+}
+
 test_cask_version_cannot_inject_commands() {
     # gh must never be reached: the version check of update-cask.sh fails first.
     make_stub gh 'echo "gh $*" >>"$CALL_LOG"; exit 1'

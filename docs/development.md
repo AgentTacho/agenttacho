@@ -11,6 +11,8 @@ make app-demo # builds build/AgentTacho Demo.app, which plays a made-up scenario
 make run      # builds and opens the app
 ```
 
+`make test` runs the suites in parallel, then the suites that assert wall-clock limits (`TIMING_TESTS` in the Makefile) on their own, one test at a time, so the load of the other suites cannot push them past their limits. A new suite with such a limit joins that list.
+
 Run the app bundle rather than `swift run`, because notifications and start at login need an application bundle.
 
 `make app-demo` builds a separate app, "AgentTacho Demo.app", for screenshots. It has its own bundle identifier (`dev.rhuss.agenttacho.demo`) and its own folders (`~/.config/agenttacho-demo`, `~/Library/Logs/agenttacho-demo`, `~/Library/Application Support/agenttacho-demo`), so it runs next to an installed AgentTacho without touching that app's settings, saved values or log. Instead of reading your agents' files, it plays a made-up scenario from `Resources/demo/`. It reads no keychain item and makes no network request. Settings > About shows "Build: Demo". `make app`, `make dmg` and `make release` never build it, and a release refuses to run while the `DEMO` environment variable is set.

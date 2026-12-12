@@ -48,9 +48,17 @@ Issue: [#12](https://github.com/AgentTacho/agenttacho/issues/12)
 
 **Docs.** The doc comment of `forEach` describes the new wait and cites issue #12 next to spec 039 FR-017 and FR-018. The `UncheckedSendableBox` comment no longer describes `forEach` if `forEach` stops using it.
 
+## Addendum: wall-clock suites run alone
+
+Decided after the fix was built. With the hang gone, `LogIndexTests` and `LogIndexProfileTests` run to the end beside the rest of the suite, and their load pushed two wall-clock tests past their limits in 3 of 3 full runs: `ClassifierStepTimingTests` (50 ms) and `MatchRuntimeTests` (1 s, once also 20 ms). Both pass alone and with those two suites skipped; the hang had hidden this. The user chose to keep the limits and isolate the suites, as a second commit on this branch:
+
+- `make test` runs `swift test` twice: first in parallel with `--skip "$(TIMING_TESTS)"`, then `--skip-build --no-parallel --filter "$(TIMING_TESTS)"`, where `TIMING_TESTS = ClassifierStepTimingTests|MatchRuntimeTests` in the Makefile. `TEST_FLAGS` applies to both runs.
+- A release-script test (`test_makefile.sh`) pins both invocations; `docs/development.md` says a new suite with a wall-clock limit joins the list.
+- Not chosen: raising the limits (they are spec success criteria) and a separate issue and pull request first.
+
 ## Screenshots and website
 
-No visible UI change: the change is internal to the scan workers.
+No visible UI change: the change is internal to the scan workers and the test target.
 
 ## Left to the builder
 

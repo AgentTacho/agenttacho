@@ -28,6 +28,11 @@ export SIGN_IDENTITY SIGN_IDENTITY_NAME NOTARY_PROFILE ALLOW_ADHOC ALLOW_TIER_DO
 # search by default when only the Command Line Tools are installed.
 TOOLCHAIN_PLUGINS = $(shell xcode-select -p)/usr/lib/swift/host/plugins/testing
 TEST_FLAGS = -Xswiftc -plugin-path -Xswiftc "$(TOOLCHAIN_PLUGINS)"
+# Suites that assert wall-clock limits. The parallel run skips them, and
+# they run afterwards on their own, one test at a time, so the load of the
+# other suites cannot push them past their limits (issue #12). A new suite
+# with such a limit joins this list. TEST_FLAGS applies to both runs.
+TIMING_TESTS = ClassifierStepTimingTests|MatchRuntimeTests
 
 # The macOS 27 SDK turns SwiftUI property wrappers such as @State into macros
 # whose compiler plugin the Command Line Tools do not ship. Build against the
@@ -74,7 +79,8 @@ build:
 	swift build -c release
 
 test:
-	swift test $(TEST_FLAGS)
+	swift test $(TEST_FLAGS) --skip "$(TIMING_TESTS)"
+	swift test $(TEST_FLAGS) --skip-build --no-parallel --filter "$(TIMING_TESTS)"
 
 # One bench run over a session directory (spec 039 FR-001, FR-002). Builds
 # scan-bench in release unless BENCH_BIN names a saved binary, such as the
