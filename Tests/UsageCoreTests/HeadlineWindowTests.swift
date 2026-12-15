@@ -533,9 +533,11 @@ import Testing
         #expect(!result.isOverride)
     }
 
-    /// Spec 046 FR-002: a real limit takes precedence over a critical
-    /// threshold: the full 5-hour window wins over a model limit at 95%,
-    /// critical only through the thresholds 80 and 90.
+    /// Spec 046 FR-002 for Claude: the full 5-hour window is a real limit,
+    /// critical and over limit, and overrides the preferred 7-day window. A
+    /// Claude real limit is 100% utilization, which also wins the percent
+    /// tie-break, so the precedence of a real limit over a threshold-critical
+    /// window is discriminated by realLimitOutranksCriticalThresholdForCodex.
     @Test func realLimitOutranksCriticalThresholdForClaude() throws {
         let fable = ClaudeLimit.model("Fable", 95, resetsAt: F.now.addingTimeInterval(3 * 24 * F.hour))
         let entry = SubscriptionEntry(status: F.status(five: 100, seven: 40, models: [fable]), state: .ok)
@@ -565,6 +567,44 @@ import Testing
         #expect(result.shown.codexName == "5-hour")
         #expect(result.shown.tag == "5h")
         #expect(result.shown.percent == 32)
+        #expect(result.level.level == .critical)
+        #expect(result.level.overLimit == true)
+        #expect(result.shownCodexIndex == 0)
+        #expect(result.isOverride)
+    }
+
+    /// Spec 046 FR-001, FR-002: a model limit counts as a candidate, so a
+    /// Fable limit at 95%, critical only through the thresholds 80 and 90,
+    /// overrides the calm 5-hour plan window.
+    @Test func thresholdCriticalModelLimitOutranksCalmPlanWindows() throws {
+        let fable = ClaudeLimit.model("Fable", 95, resetsAt: F.now.addingTimeInterval(3 * 24 * F.hour))
+        let entry = SubscriptionEntry(status: F.status(five: 30, seven: nil, models: [fable]), state: .ok)
+        let result = try #require(HeadlineWindow.claudePresentation(accountId: "a", entry: entry, choice: nil,
+                                                                    thresholds: [80, 90], now: F.now))
+        #expect(result.preferred.claudeWindow == .fiveHour)
+        #expect(result.shown.claudeWindow == .model("Fable"))
+        #expect(result.shown.tag == "Fable")
+        #expect(result.shown.percent == 95)
+        #expect(result.level.level == .critical)
+        #expect(result.level.overLimit == false)
+        #expect(result.isOverride)
+    }
+
+    /// Spec 046 FR-003: two reached windows at the same percent tie on level
+    /// and usage, so the latest reset wins: the 5-hour window resetting in
+    /// 2h 30m is shown over the weekly window resetting in 2h.
+    @Test func realLimitsAtEqualPercentPreferTheLatestReset() throws {
+        let windows = [
+            CodexLimitWindow(lengthMinutes: 300, usedPercent: 100, resetsAt: F.now.addingTimeInterval(2.5 * F.hour), limitReached: true),
+            CodexLimitWindow(lengthMinutes: 10080, usedPercent: 100, resetsAt: F.now.addingTimeInterval(2 * F.hour), limitReached: true)
+        ]
+        let entry = CodexLimitsEntry(observation: CodexLimitObservation(planType: "plus", observedAt: F.now, origin: .live,
+                                                                        windows: windows), state: .live)
+        let result = try #require(HeadlineWindow.codexPresentation(accountId: "a", entry: entry, choice: nil,
+                                                                   thresholds: [80, 90], now: F.now))
+        #expect(result.preferred.codexName == "weekly")
+        #expect(result.shown.codexName == "5-hour")
+        #expect(result.shown.percent == 100)
         #expect(result.level.level == .critical)
         #expect(result.level.overLimit == true)
         #expect(result.shownCodexIndex == 0)

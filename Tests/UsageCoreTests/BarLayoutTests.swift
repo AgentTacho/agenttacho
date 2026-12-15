@@ -1663,8 +1663,11 @@ import Testing
         #expect(hot?.overLimit == true)
     }
 
-    /// Spec 046 FR-002: the 5-hour window at its real limit wins over a model
-    /// limit at 95%, critical only through the thresholds 80 and 90.
+    /// Spec 046 FR-002 for Claude: the full 5-hour window is a real limit,
+    /// critical and over limit, and overrides the preferred 7-day window. A
+    /// Claude real limit is 100% utilization, which also wins the percent
+    /// tie-break, so the precedence of a real limit over a threshold-critical
+    /// window is discriminated by realLimitOutranksCriticalThresholdForCodex.
     @Test func realLimitOutranksCriticalThresholdForClaude() {
         let status = SubscriptionStatus(windows: [ClaudeLimit.fiveHour(100, resetsAt: F.now.addingTimeInterval(2.5 * 3600)),
                                                   ClaudeLimit.sevenDay(40, resetsAt: F.window.end),
@@ -1675,5 +1678,19 @@ import Testing
         #expect(hot?.value == "100%")
         #expect(hot?.level == .critical)
         #expect(hot?.overLimit == true)
+    }
+
+    /// Spec 046 FR-001, FR-002: a model limit counts as a candidate, so a
+    /// Fable limit at 95%, critical only through the thresholds 80 and 90, is
+    /// the shown window over the calm 5-hour plan window.
+    @Test func thresholdCriticalModelLimitOutranksCalmPlanWindows() {
+        let status = SubscriptionStatus(windows: [ClaudeLimit.fiveHour(30, resetsAt: F.now.addingTimeInterval(2.5 * 3600)),
+                                                  ClaudeLimit.model("Fable", 95, resetsAt: F.window.end)],
+                                        fetchedAt: F.now)
+        let hot = T.items(T.config([80, 90]), sub: SubscriptionEntry(status: status, state: .ok))["sub"]
+        #expect(hot?.tag == "Fable")
+        #expect(hot?.value == "95%")
+        #expect(hot?.level == .critical)
+        #expect(hot?.overLimit == false)
     }
 }
