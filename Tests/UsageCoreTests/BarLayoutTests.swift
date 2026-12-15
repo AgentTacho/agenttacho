@@ -1623,6 +1623,7 @@ import Testing
 @Suite struct SevereWindowBarLayoutTests {
     typealias F = RunOutMarkerBarLayoutTests
     typealias H = HeadlineBarLayoutTests
+    typealias T = ThresholdLevelBarLayoutTests
 
     @Test func thresholdOverridesThePreferenceAndReturnsToIt() {
         let choice = HeadlineChoice.claude(.sevenDay)
@@ -1646,6 +1647,33 @@ import Testing
         let hot = H.items(codex: codex)["codex"]
         #expect(hot?.tag == "5h")
         #expect(hot?.value == "32%")
+        #expect(hot?.overLimit == true)
+    }
+
+    /// Spec 046 FR-002: a real limit takes precedence over a critical
+    /// threshold, so the reached 5-hour window at 32% wins the shown selection
+    /// over a weekly window at 95%, critical only through the thresholds
+    /// 80 and 90.
+    @Test func realLimitOutranksCriticalThresholdForCodex() {
+        let codex = F.codex(five: 32, weekly: 95, fiveReached: true)
+        let hot = T.items(T.config([80, 90]), codex: codex)["codex"]
+        #expect(hot?.tag == "5h")
+        #expect(hot?.value == "32%")
+        #expect(hot?.level == .critical)
+        #expect(hot?.overLimit == true)
+    }
+
+    /// Spec 046 FR-002: the 5-hour window at its real limit wins over a model
+    /// limit at 95%, critical only through the thresholds 80 and 90.
+    @Test func realLimitOutranksCriticalThresholdForClaude() {
+        let status = SubscriptionStatus(windows: [ClaudeLimit.fiveHour(100, resetsAt: F.now.addingTimeInterval(2.5 * 3600)),
+                                                  ClaudeLimit.sevenDay(40, resetsAt: F.window.end),
+                                                  ClaudeLimit.model("Fable", 95, resetsAt: F.window.end)],
+                                        fetchedAt: F.now)
+        let hot = T.items(T.config([80, 90]), sub: SubscriptionEntry(status: status, state: .ok))["sub"]
+        #expect(hot?.tag == "5h")
+        #expect(hot?.value == "100%")
+        #expect(hot?.level == .critical)
         #expect(hot?.overLimit == true)
     }
 }

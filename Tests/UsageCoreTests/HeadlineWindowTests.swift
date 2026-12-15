@@ -532,4 +532,42 @@ import Testing
         #expect(result.shownCodexIndex == 0)
         #expect(!result.isOverride)
     }
+
+    /// Spec 046 FR-002: a real limit takes precedence over a critical
+    /// threshold: the full 5-hour window wins over a model limit at 95%,
+    /// critical only through the thresholds 80 and 90.
+    @Test func realLimitOutranksCriticalThresholdForClaude() throws {
+        let fable = ClaudeLimit.model("Fable", 95, resetsAt: F.now.addingTimeInterval(3 * 24 * F.hour))
+        let entry = SubscriptionEntry(status: F.status(five: 100, seven: 40, models: [fable]), state: .ok)
+        let result = try #require(HeadlineWindow.claudePresentation(accountId: "a", entry: entry, choice: nil,
+                                                                    thresholds: [80, 90], now: F.now))
+        #expect(result.preferred.claudeWindow == .sevenDay)
+        #expect(result.shown.claudeWindow == .fiveHour)
+        #expect(result.shown.tag == "5h")
+        #expect(result.shown.percent == 100)
+        #expect(result.level.level == .critical)
+        #expect(result.level.overLimit == true)
+        #expect(result.isOverride)
+    }
+
+    /// Spec 046 FR-002: the reached 5-hour window at 32% wins over a weekly
+    /// window at 95%, critical only through the thresholds 80 and 90.
+    @Test func realLimitOutranksCriticalThresholdForCodex() throws {
+        let windows = [
+            CodexLimitWindow(lengthMinutes: 300, usedPercent: 32, resetsAt: F.now.addingTimeInterval(F.hour), limitReached: true),
+            CodexLimitWindow(lengthMinutes: 10080, usedPercent: 95, resetsAt: F.now.addingTimeInterval(3 * 24 * F.hour))
+        ]
+        let entry = CodexLimitsEntry(observation: CodexLimitObservation(planType: "plus", observedAt: F.now, origin: .live,
+                                                                        windows: windows), state: .live)
+        let result = try #require(HeadlineWindow.codexPresentation(accountId: "a", entry: entry, choice: nil,
+                                                                   thresholds: [80, 90], now: F.now))
+        #expect(result.preferred.codexName == "weekly")
+        #expect(result.shown.codexName == "5-hour")
+        #expect(result.shown.tag == "5h")
+        #expect(result.shown.percent == 32)
+        #expect(result.level.level == .critical)
+        #expect(result.level.overLimit == true)
+        #expect(result.shownCodexIndex == 0)
+        #expect(result.isOverride)
+    }
 }
