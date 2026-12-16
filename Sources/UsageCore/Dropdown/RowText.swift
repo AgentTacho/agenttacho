@@ -65,6 +65,16 @@ public struct RowText: Equatable, Sendable {
         }
     }
 
+    /// The VoiceOver action of a subscription window row (spec 027 FR-003
+    /// as amended by spec 046 FR-005), from the same state as the label's
+    /// `menuBarState`: "Show in menu bar" when choosing the row shows it in
+    /// the menu bar, "Prefer in menu bar" during an override, where the
+    /// choice only changes the preference, and for an account hidden from
+    /// the menu bar.
+    public static func windowAction(isShownDuringOverride: Bool?, isInMenuBar: Bool) -> String {
+        isShownDuringOverride == nil && isInMenuBar ? "Show in menu bar" : "Prefer in menu bar"
+    }
+
     /// A budget's amount line (FR-006, FR-009): the budget's name, `amount`
     /// ("1,596 of $300/month"), the reset text and the pace summary.
     public static func budget(name: String, amount: String, resetsAt: Date, bar: RowBar, times: TimeText) -> RowText {

@@ -123,6 +123,24 @@ import Testing
         #expect(shown.accessibilityLabel == "5-hour, 85%, resets in 2h 26m, temporarily shown in menu bar")
     }
 
+    /// Spec 027 FR-003 as amended by spec 046 FR-005: a row's VoiceOver
+    /// action says "Show in menu bar" only when choosing the row shows it
+    /// there. During an override the choice only changes the preference,
+    /// and an account hidden from the menu bar shows no row there, so
+    /// every row of either offers "Prefer in menu bar", in line with the
+    /// rows' labels.
+    @Test(arguments: [
+        (Bool?.none, true, "Show in menu bar"),
+        (Bool?.none, false, "Prefer in menu bar"),
+        (Bool?.some(true), true, "Prefer in menu bar"),
+        (Bool?.some(false), true, "Prefer in menu bar"),
+        (Bool?.some(true), false, "Prefer in menu bar"),
+        (Bool?.some(false), false, "Prefer in menu bar")
+    ])
+    func windowActionFollowsTheMenuBarState(shownDuringOverride: Bool?, isInMenuBar: Bool, action: String) {
+        #expect(RowText.windowAction(isShownDuringOverride: shownDuringOverride, isInMenuBar: isInMenuBar) == action)
+    }
+
     /// spec 027 FR-003: the headline row adds "shown in menu bar" to its
     /// label; other rows stay as they are.
     @Test func headlineRowSaysShownInMenuBar() {

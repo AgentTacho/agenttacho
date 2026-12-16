@@ -868,8 +868,9 @@ struct WindowRow: View {
 /// the leading edge with `●` on the headline row (dimmed on the default
 /// window, `HeadlineMarker`), a click anywhere on the
 /// row (tooltips keep working), a hover highlight with `○` on the other
-/// rows, and the accessibility action "Show in menu bar". Budget rows pass
-/// no `isHeadline` and get none of it. The hover highlight is the row's own
+/// rows, and the accessibility action "Show in menu bar" or "Prefer in
+/// menu bar" (`RowText.windowAction`). Budget rows pass no `isHeadline`
+/// and get none of it. The hover highlight is the row's own
 /// background, drawn above the section's band, so a hovered row on a tinted
 /// band still differs from it by the highlight's strength (spec 028 FR-009).
 struct LimitRowLayout: View {
@@ -954,7 +955,8 @@ struct LimitRowLayout: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(text.accessibilityLabel)
         .headlineAccessibility(enabled: isHeadline != nil, isSelected: isHeadline == true,
-                               isOverride: isShownDuringOverride != nil) { onSelect?() }
+                               action: RowText.windowAction(isShownDuringOverride: isShownDuringOverride,
+                                                            isInMenuBar: isInMenuBar)) { onSelect?() }
     }
 
     /// Name, percent and reset text on one line, the bar below (spec 025
@@ -1003,14 +1005,16 @@ extension View {
         }
     }
 
-    /// The accessibility action "Show in menu bar" of a window row and the
-    /// selected state of the headline row (spec 027 FR-003); unchanged when
-    /// `enabled` is false.
+    /// The accessibility action of a window row, named by
+    /// `RowText.windowAction`, and the selected state of the headline row
+    /// (spec 027 FR-003, spec 046 FR-005); unchanged when `enabled` is
+    /// false.
     @ViewBuilder
-    func headlineAccessibility(enabled: Bool, isSelected: Bool, isOverride: Bool, action: @escaping () -> Void) -> some View {
+    func headlineAccessibility(enabled: Bool, isSelected: Bool, action name: String,
+                               perform action: @escaping () -> Void) -> some View {
         if enabled {
             accessibilityAddTraits(isSelected ? .isSelected : [])
-                .accessibilityAction(named: Text(isOverride ? "Prefer in menu bar" : "Show in menu bar"), action)
+                .accessibilityAction(named: Text(name), action)
         } else {
             self
         }

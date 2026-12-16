@@ -62,7 +62,7 @@ A subscriber can turn the countdown off in Menu Bar Settings. The preview reflec
 - An unavailable or missing window keeps the established default fallback and unavailable presentation. A window with no usage information supplies no new threshold signal.
 - A reached window with no known reset stays critical and shows its percentage. At a known reset deadline, apply the existing reset rules (spec 007 FR-010 and spec 010 FR-016) and reselect the shown window.
 - An exact tie keeps the preferred window if it is among the tied candidates. Otherwise, existing row order breaks the tie.
-- An account hidden from the menu bar keeps the filled dot on its preferred row and the section header's explanation of a temporary switch. VoiceOver names that row as the menu bar preference, and no row says it is shown in the menu bar.
+- An account hidden from the menu bar keeps the filled dot on its preferred row and the section header's explanation of a temporary switch. VoiceOver names that row as the menu bar preference, no row says it is shown in the menu bar, and every row's action is "Prefer in menu bar".
 - A positive sub-minute wait displays `1m`. At zero, the countdown is absent. Omit a trailing zero unit in exact durations such as `2h` and `3d`.
 
 ## Requirements
