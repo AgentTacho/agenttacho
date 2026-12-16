@@ -1693,4 +1693,54 @@ import Testing
         #expect(hot?.level == .critical)
         #expect(hot?.overLimit == false)
     }
+
+    /// Spec 046 FR-003: real limits without a reset time tie on their
+    /// resets, so the higher used percent wins. The 110% Fable limit comes
+    /// after the 105% 5-hour window, and the preferred 7-day window is
+    /// normal, so keeping the first real limit on a reset tie would show
+    /// the 5-hour window instead.
+    @Test func realLimitsWithoutAResetPreferTheHigherPercent() {
+        let status = SubscriptionStatus(windows: [ClaudeLimit.fiveHour(105, resetsAt: nil),
+                                                  ClaudeLimit.sevenDay(40, resetsAt: F.window.end),
+                                                  ClaudeLimit.model("Fable", 110, resetsAt: nil)],
+                                        fetchedAt: F.now)
+        let hot = T.items(T.config([80, 90]), sub: SubscriptionEntry(status: status, state: .ok))["sub"]
+        #expect(hot?.tag == "Fable")
+        #expect(hot?.value == "110%")
+        #expect(hot?.level == .critical)
+        #expect(hot?.overLimit == true)
+        #expect(hot?.countdownResetsAt == nil)
+    }
+
+    /// Spec 046 FR-003 for Codex: two reached windows without a reset time,
+    /// the weekly one later in row order and higher. The preferred 5-hour
+    /// window is the lower one, so keeping the first reached window, or the
+    /// preferred one, on a reset tie would show the 5-hour window instead.
+    @Test func codexReachedWindowsWithoutAResetPreferTheHigherPercent() {
+        let codex = CodexLimitsEntry(observation: CodexLimitObservation(planType: "plus", observedAt: F.now, origin: .live, windows: [
+            CodexLimitWindow(lengthMinutes: 300, usedPercent: 104, resetsAt: nil, limitReached: true),
+            CodexLimitWindow(lengthMinutes: 10080, usedPercent: 110, resetsAt: nil, limitReached: true),
+        ]), state: .live)
+        let hot = H.items(codex: codex, codexChoice: .codexWindow("5-hour"))["codex"]
+        #expect(hot?.tag == "wk")
+        #expect(hot?.value == "110%")
+        #expect(hot?.level == .critical)
+        #expect(hot?.overLimit == true)
+    }
+
+    /// Spec 046 FR-003: windows tied on level and used percent, none of
+    /// them the preferred window (the 7-day window, normal), keep the first
+    /// tied row in row order. Keeping the last tied row would show Opus.
+    @Test func tiedWarningWindowsKeepTheFirstRow() {
+        let status = SubscriptionStatus(windows: [ClaudeLimit.fiveHour(85, resetsAt: F.now.addingTimeInterval(2.5 * 3600)),
+                                                  ClaudeLimit.sevenDay(40, resetsAt: F.window.end),
+                                                  ClaudeLimit.model("Fable", 85, resetsAt: F.window.end),
+                                                  ClaudeLimit.model("Opus", 85, resetsAt: F.window.end)],
+                                        fetchedAt: F.now)
+        let hot = T.items(T.config([80, 90]), sub: SubscriptionEntry(status: status, state: .ok))["sub"]
+        #expect(hot?.tag == "5h")
+        #expect(hot?.value == "85%")
+        #expect(hot?.level == .warning)
+        #expect(hot?.overLimit == false)
+    }
 }
