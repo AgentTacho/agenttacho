@@ -121,12 +121,12 @@ public actor SessionLogSource: WindowSensitiveSource {
         // (spec 035 FR-016), and the cap line when it is due (FR-005).
         for report in resolution.wildcards {
             log?.append(source: name, message: "wildcard \"\(report.entry)\": \(report.matched) folder(s) matched")
-            for line in report.listingLines {
-                log?.append(source: name, message: line)
+            for message in report.listingMessages {
+                log?.append(source: name, message: message.text, level: message.level)
             }
         }
-        for line in capLog.lines(for: resolution.wildcards, configuration: context.configuration) {
-            log?.append(source: name, message: line)
+        for message in capLog.messages(for: resolution.wildcards, configuration: context.configuration) {
+            log?.append(source: name, message: message.text, level: message.level)
         }
         // `errors` holds main directories only, so this fails only when
         // nothing could be scanned and a main directory reported the error.
@@ -171,7 +171,8 @@ public actor SessionLogSource: WindowSensitiveSource {
         // the memory keeps that bounded (spec 038 FR-007, SC-005).
         matchMemory = attributor.matchMemory
         for account in attributor.drainSitOutAccounts() {
-            log?.append(source: name, message: Attributor.sitOutLogLine(account: account))
+            let message = Attributor.sitOutLogLine(account: account)
+            log?.append(source: name, message: message.text, level: message.level)
         }
         // Appended in place: the session records' buffer is not copied.
         var records = sessionRecords
@@ -188,7 +189,8 @@ public actor SessionLogSource: WindowSensitiveSource {
         }
         let notes = index.drainProjectNotes()
         if !notes.isEmpty {
-            log?.append(source: name, message: Self.summarizeProjectNotes(notes))
+            let message = Self.summarizeProjectNotes(notes)
+            log?.append(source: name, message: message.text, level: message.level)
         }
         return .records(records)
     }
@@ -332,13 +334,13 @@ public actor SessionLogSource: WindowSensitiveSource {
 
     /// One line for all project fallbacks of a refresh: deleted scratch
     /// directories are common and must not flood the log.
-    static func summarizeProjectNotes(_ notes: [String]) -> String {
+    static func summarizeProjectNotes(_ notes: [String]) -> DiagnosticMessage {
         let shown = 5
         let details = notes.prefix(shown).map { $0.replacingOccurrences(of: "project fallback for ", with: "") }
         var text = "project fallback for \(notes.count) working director\(notes.count == 1 ? "y" : "ies"): "
             + details.joined(separator: "; ")
         if notes.count > shown { text += "; and \(notes.count - shown) more" }
-        return text
+        return DiagnosticMessage(level: .warning, text: text)
     }
 
     /// Drops the index. During a scan the reset waits for the scan's end, so

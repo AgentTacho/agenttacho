@@ -707,7 +707,8 @@ extension FileHandle {
             membership: .ownBudget(BudgetSettings(budgetUSD: 50)), harness: .claudeCode,
             sessionKind: .claudeCodeVertex, condition: MatchCondition(field: .anywhere, operator: .regex, text: "(a+)+$")))))
         let context = RefreshContext(configuration: config, window: window, now: isoDate("2026-10-12T12:00:00Z"))
-        let line = Attributor.sitOutLogLine(account: "Slow")
+        let line = Attributor.sitOutLogLine(account: "Slow").text
+        #expect(Attributor.sitOutLogLine(account: "Slow").level == .warning)
         func logged() throws -> Int {
             try String(contentsOf: logURL, encoding: .utf8).components(separatedBy: line).count - 1
         }

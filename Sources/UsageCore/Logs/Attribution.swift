@@ -266,8 +266,9 @@ public struct Attributor: Sendable {
 
     /// The log line for an account whose condition sat out (spec 038
     /// FR-007, research R5).
-    public static func sitOutLogLine(account name: String) -> String {
-        "account \"\(Configuration.clipped(name))\": condition took longer than 50 ms on one record and was skipped for the rest of this refresh"
+    public static func sitOutLogLine(account name: String) -> DiagnosticMessage {
+        DiagnosticMessage(level: .warning,
+                          text: "account \"\(Configuration.clipped(name))\": condition took longer than 50 ms on one record and was skipped for the rest of this refresh")
     }
 
     /// `fileConfigDirectory` is the location the record was found in: the

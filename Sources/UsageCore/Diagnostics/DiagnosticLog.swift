@@ -22,6 +22,16 @@ public enum LogLevel: String, CaseIterable, Sendable {
     }
 }
 
+public struct DiagnosticMessage: Equatable, Sendable {
+    public let level: LogLevel
+    public let text: String
+
+    public init(level: LogLevel, text: String) {
+        self.level = level
+        self.text = text
+    }
+}
+
 /// Append-only diagnostic log with a size cap (FR-036). When the file would
 /// exceed `maxBytes` it is renamed to `<name>.1` (replacing the previous
 /// generation) and a fresh file is started, so the log takes at most twice

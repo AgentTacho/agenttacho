@@ -201,12 +201,12 @@ public actor OpenCodeSource: WindowSensitiveSource {
 
         let resolved = resolve(configuration)
         for report in resolved.wildcards {
-            for line in report.listingLines {
-                log?.append(source: name, message: line)
+            for message in report.listingMessages {
+                log?.append(source: name, message: message.text, level: message.level)
             }
         }
-        for line in capLog.lines(for: resolved.wildcards, configuration: configuration) {
-            log?.append(source: name, message: line)
+        for message in capLog.messages(for: resolved.wildcards, configuration: configuration) {
+            log?.append(source: name, message: message.text, level: message.level)
         }
 
         // Retries first, of every database, as in `LogIndex`: a message a
@@ -360,7 +360,8 @@ public actor OpenCodeSource: WindowSensitiveSource {
         }
         matchMemory = attributor.matchMemory
         for account in attributor.drainSitOutAccounts() {
-            log?.append(source: name, message: Attributor.sitOutLogLine(account: account))
+            let message = Attributor.sitOutLogLine(account: account)
+            log?.append(source: name, message: message.text, level: message.level)
         }
         // A database that disappeared takes its records with it.
         databases = databases.filter { present.contains($0.key) }
@@ -373,7 +374,8 @@ public actor OpenCodeSource: WindowSensitiveSource {
         }
         let notes = projects.drainNotes()
         if !notes.isEmpty {
-            log?.append(source: name, message: SessionLogSource.summarizeProjectNotes(notes))
+            let message = SessionLogSource.summarizeProjectNotes(notes)
+            log?.append(source: name, message: message.text, level: message.level)
         }
         log?.append(source: name, message: String(format: "%ld record(s) since collection start, %ld row(s) read, %.3f s",
                                                   records.count, rowsRead, Date().timeIntervalSince(started)))

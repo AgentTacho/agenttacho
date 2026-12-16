@@ -14,12 +14,12 @@ public struct WildcardCapLog: Sendable {
     /// The cap lines to log for the reports of one refresh. A level that
     /// kept only `WildcardExpander.levelBudget` candidates is logged the
     /// same way.
-    public mutating func lines(for reports: [WildcardReport], configuration: Configuration) -> [String] {
+    public mutating func messages(for reports: [WildcardReport], configuration: Configuration) -> [DiagnosticMessage] {
         if self.configuration != configuration {
             self.configuration = configuration
             logged = [:]
         }
-        var lines: [String] = []
+        var messages: [DiagnosticMessage] = []
         for report in reports {
             let capped = report.matched > report.read
             guard capped || report.isTruncated else {
@@ -30,12 +30,12 @@ public struct WildcardCapLog: Sendable {
             guard logged[report.entry] != state else { continue }
             logged[report.entry] = state
             if report.isTruncated {
-                lines.append("wildcard \"\(report.entry)\": more than \(WildcardExpander.levelBudget) folders at one level, only the first \(WildcardExpander.levelBudget) are looked at")
+                messages.append(DiagnosticMessage(level: .warning, text: "wildcard \"\(report.entry)\": more than \(WildcardExpander.levelBudget) folders at one level, only the first \(WildcardExpander.levelBudget) are looked at"))
             }
             if capped {
-                lines.append("wildcard \"\(report.entry)\": \(report.matched) folders matched, only the first \(WildcardExpander.cap) are read")
+                messages.append(DiagnosticMessage(level: .warning, text: "wildcard \"\(report.entry)\": \(report.matched) folders matched, only the first \(WildcardExpander.cap) are read"))
             }
         }
-        return lines
+        return messages
     }
 }

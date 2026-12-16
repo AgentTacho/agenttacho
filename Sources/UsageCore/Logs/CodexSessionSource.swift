@@ -383,7 +383,8 @@ public actor CodexSessionSource: WindowSensitiveSource {
         lastHints = hints
         matchMemory = attributor.matchMemory
         for account in attributor.drainSitOutAccounts() {
-            log?.append(source: name, message: Attributor.sitOutLogLine(account: account))
+            let message = Attributor.sitOutLogLine(account: account)
+            log?.append(source: name, message: message.text, level: message.level)
         }
 
         // Main homes and literal entries keep their line per home; the
@@ -398,16 +399,17 @@ public actor CodexSessionSource: WindowSensitiveSource {
             let inWindow = matched.reduce(0) { $0 + (countByHome[$1.home] ?? 0) }
             let read = matched.reduce(0) { $0 + $1.filesRead }
             log?.append(source: name, message: "wildcard \"\(report.entry)\": \(report.matched) folder(s) matched, \(inWindow) record(s) in window, \(read) file(s) read")
-            for line in report.listingLines {
-                log?.append(source: name, message: line)
+            for message in report.listingMessages {
+                log?.append(source: name, message: message.text, level: message.level)
             }
         }
-        for line in capLog.lines(for: resolution.wildcards, configuration: configuration) {
-            log?.append(source: name, message: line)
+        for message in capLog.messages(for: resolution.wildcards, configuration: configuration) {
+            log?.append(source: name, message: message.text, level: message.level)
         }
         let notes = projects.drainNotes()
         if !notes.isEmpty {
-            log?.append(source: name, message: SessionLogSource.summarizeProjectNotes(notes))
+            let message = SessionLogSource.summarizeProjectNotes(notes)
+            log?.append(source: name, message: message.text, level: message.level)
         }
         // The number of homes that existed and were read, main and
         // additional, tells whether a wildcard entry matched (FR-016). The
