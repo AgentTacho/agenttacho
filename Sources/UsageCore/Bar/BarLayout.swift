@@ -52,6 +52,9 @@ public struct BarItem: Equatable, Sendable, Identifiable {
     /// carries it, so every presentation follows the direction.
     public let runOutGlyph: String?
     /// Spec 046 FR-008: nil unless a reset countdown is currently drawn.
+    /// Only an entry at a real limit (`overLimit`) shows one (FR-006, see
+    /// `SubscriptionHeadline.countdown`). The accessibility text takes its
+    /// level words from `level` and `overLimit`, never from this date.
     public let countdownResetsAt: Date?
 
     public init(id: String, icon: String, name: String, value: String, level: BarLevel, stale: Bool, runOutMarker: Bool = false,

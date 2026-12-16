@@ -53,6 +53,35 @@ import Testing
         #expect(BarLayout.nextCountdownUpdate(items: [reset], now: Self.deadline) == nil)
     }
 
+    /// Spec 046 FR-007: a live countdown at a real limit names the window
+    /// in full, says "over limit" and reads the wait in words.
+    @Test func liveCountdownAnnouncesTheWindowTheLimitAndTheWait() throws {
+        let snapshot = Self.snapshot(five: 100)
+        var config = F.config()
+        config.showResetCountdown = true
+        let item = try #require(BarLayout.segments(snapshot: snapshot, configuration: config, now: Self.now).first)
+        #expect(!item.stale)
+        let presentation = try #require(BarPresentation.entries([item], settings: .default).first)
+        #expect(presentation.valueText == "↻2h 14m")
+        #expect(presentation.accessibilityText == "Max 5-hour window, over limit, resets in 2 hours 14 minutes")
+    }
+
+    /// Spec 046 FR-007, spec 030 FR-004: the countdown's spoken level comes
+    /// from the entry's level and real limit, not from the countdown itself.
+    @Test(arguments: [
+        (BarLevel.critical, true, "Max 5-hour window, over limit, resets in 2 hours 14 minutes"),
+        (BarLevel.critical, false, "Max 5-hour window, critical, resets in 2 hours 14 minutes"),
+        (BarLevel.warning, false, "Max 5-hour window, warning, resets in 2 hours 14 minutes"),
+        (BarLevel.normal, false, "Max 5-hour window, resets in 2 hours 14 minutes")
+    ])
+    func countdownSpeaksTheEntrysLevel(level: BarLevel, overLimit: Bool, spoken: String) throws {
+        let item = BarItem(id: "sub", icon: "", name: "Max", value: "↻2h 14m", level: level, stale: false,
+                           overLimit: overLimit, tag: "5h", windowName: "5-hour window",
+                           accessibilityValue: "resets in 2 hours 14 minutes", countdownResetsAt: Self.deadline)
+        let presentation = try #require(BarPresentation.entries([item], settings: .default).first)
+        #expect(presentation.accessibilityText == spoken)
+    }
+
     /// Spec 046 FR-008: one shared tick at the earliest minute change of
     /// any countdown. `early` drops from 2m to 1m first, then `late` from
     /// 5m to 4m, then `early` reaches its exact reset.
