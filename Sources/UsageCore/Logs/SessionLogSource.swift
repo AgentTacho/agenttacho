@@ -115,12 +115,12 @@ public actor SessionLogSource: WindowSensitiveSource {
         // An additional directory never fails the source or adds a problem:
         // its notes go to the log only (spec 035 FR-008).
         for note in scan.additionalNotes {
-            log?.append(source: name, message: note)
+            log?.append(source: name, message: note, level: .warning)
         }
         // One line per wildcard entry, so a user can tell whether it matched
         // (spec 035 FR-016), and the cap line when it is due (FR-005).
         for report in resolution.wildcards {
-            log?.append(source: name, message: "wildcard \"\(report.entry)\": \(report.matched) folder(s) matched")
+            log?.append(source: name, message: "wildcard \"\(report.entry)\": \(report.matched) folder(s) matched", level: .info)
             for message in report.listingMessages {
                 log?.append(source: name, message: message.text, level: message.level)
             }
@@ -131,7 +131,7 @@ public actor SessionLogSource: WindowSensitiveSource {
         // `errors` holds main directories only, so this fails only when
         // nothing could be scanned and a main directory reported the error.
         if scan.scannedDirectories == 0, !scan.errors.isEmpty {
-            log?.append(source: name, message: "error: no log directory could be scanned: " + scan.errors.joined(separator: "; "))
+            log?.append(source: name, message: "error: no log directory could be scanned: " + scan.errors.joined(separator: "; "), level: .error)
             throw ScanFailure(description: "no log directory could be scanned: " + scan.errors.joined(separator: "; "))
         }
         let pricer = PriceTable.effective(builtIn: builtInPrices, imported: importedPrices?.current ?? .empty,
@@ -183,9 +183,9 @@ public actor SessionLogSource: WindowSensitiveSource {
         if !scan.errors.isEmpty {
             message += ", scanner errors: " + scan.errors.joined(separator: "; ")
         }
-        log?.append(source: name, message: message)
+        log?.append(source: name, message: message, level: scan.errors.isEmpty ? .info : .warning)
         for line in classifierLogLines(classifier) {
-            log?.append(source: name, message: line)
+            log?.append(source: name, message: line, level: .warning)
         }
         let notes = index.drainProjectNotes()
         if !notes.isEmpty {
@@ -357,7 +357,7 @@ public actor SessionLogSource: WindowSensitiveSource {
     private func resetIndex() {
         index.reset()
         classifierIndex.reset()
-        log?.append(source: name, message: "collection start moved earlier, index reset")
+        log?.append(source: name, message: "collection start moved earlier, index reset", level: .info)
     }
 
     /// Ends a `collect`, after its records, figures and log line were

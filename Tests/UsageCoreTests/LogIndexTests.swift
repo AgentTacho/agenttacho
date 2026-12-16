@@ -1283,8 +1283,8 @@ extension LogIndexTests {
                                   extraSubscription("acc-work", work.path, extra: [])])
         let (records, log) = try await logged(root, config)
         #expect(records.count == 4)
-        #expect(log.contains("[sessionLogs] \(missing): skipped, not found"))
-        #expect(log.contains("[sessionLogs] \(locked.path): error: not readable"))
+        #expect(log.contains("WARN [sessionLogs] \(missing): skipped, not found"))
+        #expect(log.contains("WARN [sessionLogs] \(locked.path): error: not readable"))
         #expect(!log.contains("scanner errors"))
     }
 

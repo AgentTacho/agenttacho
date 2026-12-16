@@ -476,11 +476,15 @@ enum CodexFixtures {
         try CodexFixtures.install("apikey-session.jsonl", home: home.appendingPathComponent(".codex"))
         try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
-        let source = try CodexSessionSource(paths: Paths(home: home), builtInPrices: CodexSessionSourceTests.prices)
+        let logURL = home.appendingPathComponent("usage.log")
+        let source = try CodexSessionSource(paths: Paths(home: home), log: DiagnosticLog(fileURL: logURL),
+                                            builtInPrices: CodexSessionSourceTests.prices)
         let batch = try await collect(source, Configuration(accounts: [CodexPlanSessionTests.codexAccount("acc-plus"), Self.openAIAccount(home: "~/locked")]))
         #expect(batch.records.count == 3)
         #expect(batch.issues.count == 1)
         #expect(batch.issues.first?.contains("not readable") == true)
+        let text = try String(contentsOf: logURL, encoding: .utf8)
+        #expect(text.contains("ERROR [codex] \(locked.path): error: home not readable"))
     }
 
     /// FR-022: one diagnostic line per location, with counts or the reason.
@@ -494,7 +498,7 @@ enum CodexFixtures {
         _ = try await collect(source, Configuration(accounts: [CodexPlanSessionTests.codexAccount("acc-plus"), Self.openAIAccount(home: "~/does-not-exist")]))
         let text = try String(contentsOf: logURL, encoding: .utf8)
         #expect(text.contains("[codex] \(home.appendingPathComponent(".codex").path): 3 record(s) in window, 1 file(s) read"))
-        #expect(text.contains("[codex] \(home.appendingPathComponent("does-not-exist").path): skipped, home not found"))
+        #expect(text.contains("WARN [codex] \(home.appendingPathComponent("does-not-exist").path): skipped, home not found"))
     }
 }
 
@@ -710,10 +714,10 @@ enum CodexFixtures {
         let text = try String(contentsOf: logURL, encoding: .utf8)
         let path = { (name: String) in home.appendingPathComponent(name).path }
         // The missing default main home keeps its spec 006 line.
-        #expect(text.contains("[codex] \(path(".codex")): skipped, Codex not installed"))
+        #expect(text.contains("INFO [codex] \(path(".codex")): skipped, Codex not installed"))
         #expect(text.contains("[codex] \(path(".codex-lab")): 3 record(s) in window, 1 file(s) read"))
-        #expect(text.contains("[codex] \(path("gone")): skipped, not found"))
-        #expect(text.contains("[codex] \(path("locked")): error: "))
+        #expect(text.contains("WARN [codex] \(path("gone")): skipped, not found"))
+        #expect(text.contains("WARN [codex] \(path("locked")): error: "))
     }
 
     /// The additional `~/.codex` is no default home: missing, it is

@@ -607,8 +607,8 @@ func ms(_ text: String) -> Int64 { Int64(isoDate(text).timeIntervalSince1970 * 1
         configuration.openCodeDirectories = ["~/no-such-opencode"]
         _ = try await collect(source, configuration)
         let text = try String(contentsOf: logURL, encoding: .utf8)
-        #expect(text.contains("[opencode] \(home.path)/.local/share/opencode: skipped, OpenCode not installed"))
-        #expect(text.contains("[opencode] \(home.path)/no-such-opencode: error: data directory not found"))
+        #expect(text.contains("INFO [opencode] \(home.path)/.local/share/opencode: skipped, OpenCode not installed"))
+        #expect(text.contains("ERROR [opencode] \(home.path)/no-such-opencode: error: data directory not found"))
     }
 
     /// Issue #15: an OpenCode 2.x database without messages is skipped

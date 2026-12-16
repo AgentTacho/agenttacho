@@ -354,6 +354,7 @@ func totalTokens(_ records: [UsageRecord], account: String?) -> Int {
         #expect(totalTokens(records, account: "acc-gw") == 80_168)
         let hung = s.logLines().filter { $0.contains("did not finish") }
         #expect(hung.count == 1)
+        #expect(hung.allSatisfy { $0.contains(" WARN [sessionLogs] ") })
         #expect(hung.first?.contains(s.work.path) == true)
         let summaries = s.logLines().filter { $0.contains("decision logs read") }
         #expect(summaries.count == 2)
