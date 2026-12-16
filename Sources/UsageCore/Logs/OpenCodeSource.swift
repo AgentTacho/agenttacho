@@ -342,6 +342,13 @@ public actor OpenCodeSource: WindowSensitiveSource {
                 state.messages = state.messages.filter { $0.value.raw.timestamp >= window.start }
                 log?.append(source: name, message: "\(dbPath): \(state.messages.count) record(s) in window, \(rowCount) row(s) read")
                 state.stamp = stamp
+            } catch let unsupported as OpenCode2Database where unsupported.messageCount == 0 {
+                // Issue #15: an OpenCode 2.x database without messages
+                // holds no usage yet, so it is not a failed read. One with
+                // messages takes the failed read path below.
+                state.messages = state.messages.filter { $0.value.raw.timestamp >= window.start }
+                log?.append(source: name, message: "\(dbPath): skipped, OpenCode 2.x database, nothing to read yet")
+                state.stamp = stamp
             } catch {
                 // FR-005: keep the previous records, marked stale.
                 state.messages = state.messages.filter { $0.value.raw.timestamp >= window.start }
@@ -478,7 +485,8 @@ public actor OpenCodeSource: WindowSensitiveSource {
     /// Rows with `time_updated >= watermark`, oldest first, and, when
     /// `liveSince` is set, the ids of all messages updated since then (to
     /// notice deleted rows). Opens the database read-only with a short busy
-    /// timeout and never writes to it.
+    /// timeout and never writes to it. An OpenCode 2.x database throws
+    /// `OpenCode2Database` with its message count (issue #15).
     ///
     /// Hardened for untrusted files (spec 015 FR-008, research R4): with
     /// `trusted_schema=OFF`, views, generated columns, defaults and CHECK
@@ -517,7 +525,14 @@ public actor OpenCodeSource: WindowSensitiveSource {
         // same snapshot and schema.
         try exec(db, "BEGIN")
         defer { _ = sqlite3_exec(db, "COMMIT", nil, nil, nil) }
-        try requireTables(db, ["message", "session"])
+        do {
+            try requireTables(db, ["message", "session"])
+        } catch {
+            // An OpenCode 2.x database is reported apart (issue #15); any
+            // other schema keeps the table check's error.
+            guard let count = try openCode2MessageCount(db) else { throw error }
+            throw OpenCode2Database(messageCount: count)
+        }
         var rows: [Row] = []
         try query(db, sql, bind: watermark) { stmt in
             guard let id = text(stmt, 0), let data = text(stmt, 3) else { return }
@@ -541,14 +556,48 @@ public actor OpenCodeSource: WindowSensitiveSource {
     /// so the lookup is too. Triggers and indexes are not listed, so they
     /// cannot hide a table that shares their name.
     private static func requireTables(_ db: OpaquePointer, _ names: [String]) throws {
-        var kinds: [String: String] = [:]
-        try query(db, "SELECT lower(name), type FROM pragma_table_list WHERE schema = 'main'", bind: nil) { stmt in
-            if let name = text(stmt, 0), let type = text(stmt, 1) { kinds[name] = type }
-        }
+        let kinds = try tableKinds(db)
         for name in names.map({ $0.lowercased() }) where kinds[name] != "table" {
             let kind = kinds[name].map { $0 == "view" ? "a view" : "a \($0) table" }
             throw SQLiteError(code: SQLITE_ERROR, message: kind.map { "\(name) is \($0), not an ordinary table" } ?? "no such table: \(name)")
         }
+    }
+
+    /// The kind (`table`, `view`, `virtual`, `shadow`) of every table of the
+    /// main schema, keyed by its lowercased name, from SQLite's parsed
+    /// schema (spec 015 FR-008).
+    private static func tableKinds(_ db: OpaquePointer) throws -> [String: String] {
+        var kinds: [String: String] = [:]
+        try query(db, "SELECT lower(name), type FROM pragma_table_list WHERE schema = 'main'", bind: nil) { stmt in
+            if let name = text(stmt, 0), let type = text(stmt, 1) { kinds[name] = type }
+        }
+        return kinds
+    }
+
+    /// An OpenCode 2.x database (issue #15), which keeps sessions in
+    /// `session_v2` and messages in `session_message` and has no `message`
+    /// table. AgentTacho does not read it yet.
+    struct OpenCode2Database: Error, CustomStringConvertible {
+        let messageCount: Int
+        var description: String { "OpenCode 2.x database not supported yet, \(messageCount) message(s) not counted" }
+    }
+
+    /// The number of `session_message` rows when the database is an
+    /// OpenCode 2.x one (issue #15): `message` is absent and `session_v2`
+    /// is an ordinary table. Nil for any other database. `session_message`
+    /// must pass the same table check as `message` (spec 015 FR-008) before
+    /// its rows are counted, so a missing one, a view or a virtual table
+    /// throws: such a file is not one OpenCode writes, and reporting it as
+    /// empty would hide usage.
+    private static func openCode2MessageCount(_ db: OpaquePointer) throws -> Int? {
+        let kinds = try tableKinds(db)
+        guard kinds["message"] == nil, kinds["session_v2"] == "table" else { return nil }
+        try requireTables(db, ["session_message"])
+        var count = 0
+        try query(db, "SELECT count(*) FROM session_message", bind: nil) { stmt in
+            count = Int(sqlite3_column_int64(stmt, 0))
+        }
+        return count
     }
 
     private static func text(_ stmt: OpaquePointer?, _ column: Int32) -> String? {

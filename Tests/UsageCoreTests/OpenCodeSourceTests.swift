@@ -610,6 +610,131 @@ func ms(_ text: String) -> Int64 { Int64(isoDate(text).timeIntervalSince1970 * 1
         #expect(text.contains("[opencode] \(home.path)/.local/share/opencode: skipped, OpenCode not installed"))
         #expect(text.contains("[opencode] \(home.path)/no-such-opencode: error: data directory not found"))
     }
+
+    /// Issue #15: an OpenCode 2.x database without messages is skipped
+    /// quietly: no issue, not stale, one log line.
+    @Test func emptyOpenCode2DatabaseIsSkippedQuietly() async throws {
+        let home = try makeTempDirectory("opencode-v2-empty")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let url = try makeOpenCode2Database(in: home.appendingPathComponent(".local/share/opencode"))
+        let logURL = home.appendingPathComponent("usage.log")
+        let source = try OpenCodeSource(paths: Paths(home: home), log: DiagnosticLog(fileURL: logURL))
+        let batch = try await collect(source, Configuration())
+        #expect(batch.records.isEmpty)
+        #expect(batch.issues.isEmpty)
+        #expect(batch.staleHarnesses.isEmpty)
+        let text = try String(contentsOf: logURL, encoding: .utf8)
+        let line = "[opencode] \(url.path): skipped, OpenCode 2.x database, nothing to read yet"
+        #expect(text.components(separatedBy: line).count - 1 == 1)
+        #expect(!text.contains(": error:"))
+    }
+
+    /// Issue #15: a database that becomes an empty OpenCode 2.x one keeps
+    /// its previous records in the window, without an issue.
+    @Test func emptyOpenCode2DatabaseKeepsPreviousRecords() async throws {
+        let home = try makeTempDirectory("opencode-v2-upgrade")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let dataDir = home.appendingPathComponent(".local/share/opencode")
+        let t = ms("2026-10-12T10:00:00Z")
+        do {
+            let v1 = try OpenCodeFixtureDB(directory: dataDir)
+            try v1.addSession("ses_1", directory: "/tmp/session-dir")
+            try v1.putMessage(id: "m", updated: t, data: OpenCodeFixtureDB.assistant(created: t, completed: t, input: 4))
+        }
+        let source = try OpenCodeSource(paths: Paths(home: home))
+        #expect(try await collect(source, Configuration()).records.count == 1)
+
+        try FileManager.default.removeItem(at: dataDir.appendingPathComponent("opencode.db"))
+        try makeOpenCode2Database(in: dataDir)
+        let batch = try await collect(source, Configuration())
+        #expect(batch.records.map(\.messageId) == ["m"])
+        #expect(batch.issues.isEmpty)
+        #expect(batch.staleHarnesses.isEmpty)
+    }
+
+    /// Issue #15: an OpenCode 2.x database with messages is a failed read
+    /// (FR-005) whose issue says how many messages are not counted,
+    /// instead of the SQLite error.
+    @Test func openCode2DatabaseWithMessagesIsNotSupportedYet() async throws {
+        let home = try makeTempDirectory("opencode-v2-messages")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let url = try makeOpenCode2Database(in: home.appendingPathComponent(".local/share/opencode"), messages: 2)
+        let logURL = home.appendingPathComponent("usage.log")
+        let source = try OpenCodeSource(paths: Paths(home: home), log: DiagnosticLog(fileURL: logURL))
+        let batch = try await collect(source, Configuration())
+        #expect(batch.records.isEmpty)
+        #expect(batch.staleHarnesses == [.openCode])
+        #expect(batch.issues == ["OpenCode: \(url.path): OpenCode 2.x database not supported yet, 2 message(s) not counted"])
+        let text = try String(contentsOf: logURL, encoding: .utf8)
+        #expect(text.contains("\(url.path): error: OpenCode 2.x database not supported yet, 2 message(s) not counted"))
+        #expect(!text.contains("no such table"))
+    }
+}
+
+/// The tables of an OpenCode 2.x database (v2.5.1, issue #15), without
+/// indexes and foreign keys.
+enum OpenCode2Schema {
+    static let sessionV2 = """
+    CREATE TABLE session_v2 (id text PRIMARY KEY, project_id text NOT NULL, workspace_id text, parent_id text,
+        fork_session_id text, fork_boundary text, slug text NOT NULL, directory text NOT NULL, path text, title text,
+        version text NOT NULL, share_url text, summary_additions integer, summary_deletions integer, summary_files integer,
+        summary_diffs text, metadata text, cost real DEFAULT 0 NOT NULL, tokens_input integer DEFAULT 0 NOT NULL,
+        tokens_output integer DEFAULT 0 NOT NULL, tokens_reasoning integer DEFAULT 0 NOT NULL,
+        tokens_cache_read integer DEFAULT 0 NOT NULL, tokens_cache_write integer DEFAULT 0 NOT NULL, revert text,
+        permission text, agent text, model text, time_created integer NOT NULL, time_updated integer NOT NULL,
+        time_busy integer, time_idle integer, time_viewed integer, idle_outcome text, time_compacting integer,
+        time_archived integer, time_suspended integer, resume_attempts integer DEFAULT 0 NOT NULL)
+    """
+    static let sessionMessage = """
+    CREATE TABLE session_message (id text PRIMARY KEY, session_id text NOT NULL, type text NOT NULL, seq integer NOT NULL,
+        time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL)
+    """
+    static let sessionPart = """
+    CREATE TABLE session_part (message_id text NOT NULL, session_id text NOT NULL, ordinal integer NOT NULL, type text NOT NULL,
+        call_id text, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL,
+        PRIMARY KEY(message_id, ordinal))
+    """
+}
+
+/// Writes `opencode.db` in `directory` with `statements`, with `counter`
+/// registered for views that call it. Test-only.
+@discardableResult
+func writeOpenCodeDatabase(in directory: URL, _ statements: [String]) throws -> URL {
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let url = directory.appendingPathComponent("opencode.db")
+    var db: OpaquePointer?
+    guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK, let db else {
+        throw OpenCodeFixtureDB.FixtureError(message: "cannot create \(url.path)")
+    }
+    defer { sqlite3_close(db) }
+    registerCounter(db, SQLCallCounter())
+    for sql in statements {
+        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+            throw OpenCodeFixtureDB.FixtureError(message: "\(sql): \(String(cString: sqlite3_errmsg(db)))")
+        }
+    }
+    return url
+}
+
+/// An OpenCode 2.x `opencode.db` (issue #15) in `directory` with
+/// `messages` rows in `session_message`.
+@discardableResult
+func makeOpenCode2Database(in directory: URL, messages: Int = 0) throws -> URL {
+    let t = ms("2026-10-12T10:00:00Z")
+    var statements = [OpenCode2Schema.sessionV2, OpenCode2Schema.sessionMessage, OpenCode2Schema.sessionPart]
+    if messages > 0 {
+        statements.append("""
+        INSERT INTO session_v2 (id, project_id, slug, directory, version, time_created, time_updated)
+        VALUES ('ses_1', 'prj_1', 'first', '/tmp/session-dir', '2.5.1', \(t), \(t))
+        """)
+    }
+    for i in 0..<messages {
+        statements.append("""
+        INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data)
+        VALUES ('msg_\(i)', 'ses_1', 'assistant', \(i), \(t), \(t), '{}')
+        """)
+    }
+    return try writeOpenCodeDatabase(in: directory, statements)
 }
 
 /// Counts calls of the `counter` SQL function the hardening tests register.
@@ -890,6 +1015,39 @@ func registerProbeModule(_ db: OpaquePointer, _ counter: SQLCallCounter) -> Int3
         try fixture.putMessage(id: "msg_1", updated: t, data: OpenCodeFixtureDB.user(created: t))
         let read = try OpenCodeSource.readRows(path: fixture.url.path, from: 0, liveSince: nil)
         #expect(read.rows.map(\.id) == ["msg_1"])
+    }
+
+    enum OpenCode2Craft { case sessionV2View, sessionMessageView, noSessionMessage }
+
+    /// Issue #15: a database counts as OpenCode 2.x only when `session_v2`
+    /// is an ordinary table, and `session_message` passes the same table
+    /// check as `message` before its rows are counted (FR-008), so no view
+    /// function runs and any other schema keeps its table error.
+    @Test(arguments: [OpenCode2Craft.sessionV2View, .sessionMessageView, .noSessionMessage])
+    func openCode2TablesMustBeOrdinaryTables(_ kind: OpenCode2Craft) throws {
+        let dir = try makeTempDirectory("opencode-v2-craft")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let statements: [String]
+        let expected: String
+        switch kind {
+        case .sessionV2View:
+            statements = ["CREATE TABLE raw (id text)", "INSERT INTO raw VALUES ('ses_1')",
+                          "CREATE VIEW session_v2 AS SELECT counter(id) AS id FROM raw", OpenCode2Schema.sessionMessage]
+            expected = "no such table: message"
+        case .sessionMessageView:
+            statements = [OpenCode2Schema.sessionV2, "CREATE TABLE raw (id text)", "INSERT INTO raw VALUES ('msg_1')",
+                          "CREATE VIEW session_message AS SELECT counter(id) AS id FROM raw"]
+            expected = "session_message is a view, not an ordinary table"
+        case .noSessionMessage:
+            statements = [OpenCode2Schema.sessionV2]
+            expected = "no such table: session_message"
+        }
+        let url = try writeOpenCodeDatabase(in: dir, statements)
+        let counter = SQLCallCounter()
+        let error = readWithCounter(url, counter)
+        #expect(error is OpenCodeSource.SQLiteError)
+        #expect("\(error.map { "\($0)" } ?? "")".contains(expected))
+        #expect(counter.calls == 0)
     }
 }
 
