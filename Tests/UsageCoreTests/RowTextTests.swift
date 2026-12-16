@@ -96,6 +96,33 @@ import Testing
         #expect(!label(preferred: false, shown: false).contains("in menu bar"))
     }
 
+    /// Spec 046 FR-005 and edge cases: an account hidden from the menu bar
+    /// keeps its preferred row, which VoiceOver names as the menu bar
+    /// preference, but no row claims to be shown in the menu bar, neither
+    /// the temporarily shown row during an override nor the preferred row
+    /// without one. The section header explains the switch.
+    @Test func hiddenAccountRowsAreNeverShownInMenuBar() {
+        func label(preferred: Bool, shown: Bool?) -> String {
+            RowText.window(name: "5-hour", percent: 85, direction: .used, resetsAt: Self.resetsAt,
+                           observedWithReset: true, limitReached: false, bar: nil, times: Self.relative,
+                           isHeadline: preferred, isShownDuringOverride: shown, isInMenuBar: false).accessibilityLabel
+        }
+        #expect(label(preferred: false, shown: true) == "5-hour, 85%, resets in 2h 26m")
+        #expect(label(preferred: true, shown: false) == "5-hour, 85%, resets in 2h 26m, preferred in menu bar")
+        #expect(label(preferred: false, shown: false) == "5-hour, 85%, resets in 2h 26m")
+        #expect(label(preferred: true, shown: nil) == "5-hour, 85%, resets in 2h 26m, preferred in menu bar")
+        #expect(label(preferred: false, shown: nil) == "5-hour, 85%, resets in 2h 26m")
+        let unavailable = RowText.window(name: "5-hour", percent: nil, direction: .used, resetsAt: nil, observedWithReset: true,
+                                         limitReached: false, bar: nil, times: Self.relative, isHeadline: true,
+                                         isShownDuringOverride: nil, isInMenuBar: false)
+        #expect(unavailable.accessibilityLabel == "5-hour, unavailable, preferred in menu bar")
+        // Shown in the menu bar, the same rows keep their wording.
+        let shown = RowText.window(name: "5-hour", percent: 85, direction: .used, resetsAt: Self.resetsAt, observedWithReset: true,
+                                   limitReached: false, bar: nil, times: Self.relative, isHeadline: false,
+                                   isShownDuringOverride: true, isInMenuBar: true)
+        #expect(shown.accessibilityLabel == "5-hour, 85%, resets in 2h 26m, temporarily shown in menu bar")
+    }
+
     /// spec 027 FR-003: the headline row adds "shown in menu bar" to its
     /// label; other rows stay as they are.
     @Test func headlineRowSaysShownInMenuBar() {

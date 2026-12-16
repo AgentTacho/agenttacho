@@ -31,16 +31,11 @@ public struct RowText: Equatable, Sendable {
     /// The account's headline row ends with "shown in menu bar" (spec 027
     /// FR-003). The percent reads in `direction`: "30% left" or "4% over the
     /// limit" in direction remaining (spec 030 FR-009, FR-012).
+    /// `isInMenuBar` is false for an account hidden from the menu bar.
     public static func window(name: String, percent: Int?, direction: DisplayDirection, resetsAt: Date?, observedWithReset: Bool,
                               limitReached: Bool, bar: RowBar?, times: TimeText, isHeadline: Bool = false,
-                              isShownDuringOverride: Bool? = nil) -> RowText {
-        // Spec 046 FR-005: explain both row states when the preference differs from the bar.
-        let headline: String
-        switch isShownDuringOverride {
-        case true?: headline = ", temporarily shown in menu bar"
-        case false?: headline = isHeadline ? ", preferred in menu bar" : ""
-        case nil: headline = isHeadline ? ", shown in menu bar" : ""
-        }
+                              isShownDuringOverride: Bool? = nil, isInMenuBar: Bool = true) -> RowText {
+        let headline = menuBarState(isHeadline: isHeadline, isShownDuringOverride: isShownDuringOverride, isInMenuBar: isInMenuBar)
         guard let percent else {
             return RowText(reset: nil, resetTooltip: nil, accessibilityLabel: "\(name), unavailable" + headline)
         }
@@ -51,6 +46,23 @@ public struct RowText: Equatable, Sendable {
         if limitReached { parts.append("Limit reached") }
         return RowText(reset: reset, resetTooltip: resetsAt.map(times.resetTooltip),
                        accessibilityLabel: parts.joined(separator: ", ") + headline)
+    }
+
+    /// The end of a subscription window row's label (spec 027 FR-003, spec
+    /// 046 FR-005): during an override the shown row is "temporarily shown
+    /// in menu bar" and the preferred row "preferred in menu bar", which
+    /// tells the saved preference from the shown window; otherwise the
+    /// headline row is "shown in menu bar". An account hidden from the
+    /// menu bar shows no row there, so its preferred row only names the
+    /// preference and its shown row nothing; the section header explains
+    /// a temporary switch (spec 046 edge cases).
+    private static func menuBarState(isHeadline: Bool, isShownDuringOverride: Bool?, isInMenuBar: Bool) -> String {
+        guard isInMenuBar else { return isHeadline ? ", preferred in menu bar" : "" }
+        switch isShownDuringOverride {
+        case true?: return ", temporarily shown in menu bar"
+        case false?: return isHeadline ? ", preferred in menu bar" : ""
+        case nil: return isHeadline ? ", shown in menu bar" : ""
+        }
     }
 
     /// A budget's amount line (FR-006, FR-009): the budget's name, `amount`

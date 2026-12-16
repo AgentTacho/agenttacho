@@ -641,6 +641,12 @@ struct SubscriptionSection: View {
         account.kind.subscription?.thresholds ?? []
     }
 
+    /// False when the account is hidden from the menu bar, for the rows'
+    /// VoiceOver labels (spec 046 FR-005).
+    private var isInMenuBar: Bool {
+        account.kind.subscription?.shownInBar ?? true
+    }
+
     /// The section's identifier for the capture (spec 031 FR-010a).
     private var sectionIdentifier: String? {
         switch shotIndex {
@@ -699,11 +705,13 @@ struct SubscriptionSection: View {
                             if window.isModelLimit {
                                 ModelLimitRow(limit: window, fetchedWithReset: fetchedWithReset, bar: bar(window), times: times,
                                               direction: direction, isHeadline: isHeadline, isShownDuringOverride: isShown,
+                                              isInMenuBar: isInMenuBar,
                                               isDefaultWindow: headline?.preferred.isDefault ?? true,
                                               onSelect: select)
                             } else {
                                 WindowRow(window: window, fetchedWithReset: fetchedWithReset, bar: bar(window), times: times,
                                           direction: direction, isHeadline: isHeadline, isShownDuringOverride: isShown,
+                                          isInMenuBar: isInMenuBar,
                                           isDefaultWindow: headline?.preferred.isDefault ?? true,
                                           onSelect: select)
                             }
@@ -802,6 +810,8 @@ struct ModelLimitRow: View {
     /// The headline marker and click of spec 027 (see `LimitRowLayout`).
     var isHeadline: Bool? = nil
     var isShownDuringOverride: Bool? = nil
+    /// False for an account hidden from the menu bar (see `LimitRowLayout`).
+    var isInMenuBar = true
     var isDefaultWindow = false
     var onSelect: (() -> Void)? = nil
 
@@ -810,7 +820,7 @@ struct ModelLimitRow: View {
         LimitRowLayout(name: limit.name, nameHelp: limit.nameHelp,
                        percent: PercentFormatter.rounded(limit.utilizationPercent), bar: bar,
                        resetsAt: limit.resetsAt, observedWithReset: fetchedWithReset, times: times, direction: direction,
-                       isHeadline: isHeadline, isShownDuringOverride: isShownDuringOverride,
+                       isHeadline: isHeadline, isShownDuringOverride: isShownDuringOverride, isInMenuBar: isInMenuBar,
                        isDefaultWindow: isDefaultWindow, onSelect: onSelect)
     }
 }
@@ -830,13 +840,15 @@ struct WindowRow: View {
     /// The headline marker and click of spec 027 (see `LimitRowLayout`).
     var isHeadline: Bool? = nil
     var isShownDuringOverride: Bool? = nil
+    /// False for an account hidden from the menu bar (see `LimitRowLayout`).
+    var isInMenuBar = true
     var isDefaultWindow = false
     var onSelect: (() -> Void)? = nil
 
     var body: some View {
         LimitRowLayout(name: window.name, percent: PercentFormatter.rounded(window.utilizationPercent), bar: bar,
                        resetsAt: window.resetsAt, observedWithReset: fetchedWithReset, times: times, direction: direction,
-                       isHeadline: isHeadline, isShownDuringOverride: isShownDuringOverride,
+                       isHeadline: isHeadline, isShownDuringOverride: isShownDuringOverride, isInMenuBar: isInMenuBar,
                        isDefaultWindow: isDefaultWindow, onSelect: onSelect)
     }
 }
@@ -883,6 +895,10 @@ struct LimitRowLayout: View {
     /// nil outside a subscription section (no marker slot).
     var isHeadline: Bool? = nil
     var isShownDuringOverride: Bool? = nil
+    /// False for an account hidden from the menu bar: its rows keep the
+    /// `●` and the click, but VoiceOver never says a row is shown in the
+    /// menu bar (spec 046 FR-005, edge cases).
+    var isInMenuBar = true
     /// True when the account's headline is its default window, which dims
     /// the headline row's `●` (spec 027 FR-002, amendment 2026-10-19).
     var isDefaultWindow = false
@@ -900,7 +916,7 @@ struct LimitRowLayout: View {
     private var text: RowText {
         RowText.window(name: name, percent: percent, direction: direction, resetsAt: resetsAt, observedWithReset: observedWithReset,
                        limitReached: limitReached, bar: bar, times: times, isHeadline: isHeadline == true,
-                       isShownDuringOverride: isShownDuringOverride)
+                       isShownDuringOverride: isShownDuringOverride, isInMenuBar: isInMenuBar)
     }
 
     var body: some View {
@@ -1435,6 +1451,12 @@ struct CodexPlanSection: View {
         account.kind.codexSubscription?.thresholds ?? []
     }
 
+    /// False when the plan is hidden from the menu bar, for the rows'
+    /// VoiceOver labels (spec 046 FR-005).
+    private var isInMenuBar: Bool {
+        account.kind.codexSubscription?.shownInBar ?? true
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
@@ -1481,6 +1503,7 @@ struct CodexPlanSection: View {
                                    times: times, direction: direction,
                                    isHeadline: index == headlineIndex,
                                    isShownDuringOverride: headline?.isOverride == true ? index == headline?.shownCodexIndex : nil,
+                                   isInMenuBar: isInMenuBar,
                                    isDefaultWindow: headline?.preferred.isDefault ?? true,
                                    onSelect: { onSelect(HeadlineWindow.choice(forCodex: window.name, entry: limits, now: now)) })
                 }
@@ -1520,6 +1543,8 @@ struct CodexWindowRow: View {
     /// The headline marker and click of spec 027 (see `LimitRowLayout`).
     var isHeadline: Bool? = nil
     var isShownDuringOverride: Bool? = nil
+    /// False for an account hidden from the menu bar (see `LimitRowLayout`).
+    var isInMenuBar = true
     var isDefaultWindow = false
     var onSelect: (() -> Void)? = nil
 
@@ -1527,7 +1552,7 @@ struct CodexWindowRow: View {
         LimitRowLayout(name: window.name, percent: PercentFormatter.rounded(window.usedPercent), bar: bar,
                        resetsAt: window.resetsAt, observedWithReset: fetchedWithReset,
                        limitReached: window.limitReached, times: times, direction: direction,
-                       isHeadline: isHeadline, isShownDuringOverride: isShownDuringOverride,
+                       isHeadline: isHeadline, isShownDuringOverride: isShownDuringOverride, isInMenuBar: isInMenuBar,
                        isDefaultWindow: isDefaultWindow, onSelect: onSelect)
     }
 }
