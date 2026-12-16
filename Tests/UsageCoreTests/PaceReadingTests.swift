@@ -90,6 +90,61 @@ import Testing
         #expect(budgets.paceReading(for: .accountBudget("e")) == nil)
     }
 
+    /// Spec 046 FR-008, spec 011 FR-007: a row drawn at a presentation time
+    /// after the snapshot time keeps the snapshot's reading until its window
+    /// resets, and has none once the reset passed in between, when the row
+    /// shows the window at 0% without a reset time (spec 010 FR-016). A
+    /// window without a reset time has none at any time.
+    @Test func claudeRowReadingEndsAtAResetAfterTheSnapshot() throws {
+        let fiveReset = Self.now.addingTimeInterval(Self.hour)
+        let weekReset = Self.fetched.addingTimeInterval(4 * 24 * Self.hour)
+        let status = SubscriptionStatus(windows: [ClaudeLimit.fiveHour(70, resetsAt: fiveReset),
+                                                  ClaudeLimit.sevenDay(62, resetsAt: weekReset),
+                                                  ClaudeLimit.model("Fable", 0, resetsAt: nil)],
+                                        fetchedAt: Self.fetched)
+        let snapshot = Fixture.claude(status)
+        let five = BurnWindowKey.claude("c", .fiveHour)
+        let seven = BurnWindowKey.claude("c", .sevenDay)
+        let atSnapshot = try #require(snapshot.paceReading(for: five))
+        #expect(snapshot.paceReading(for: five, shownAt: Self.now) == atSnapshot)
+        #expect(snapshot.paceReading(for: five, shownAt: fiveReset.addingTimeInterval(-1)) == atSnapshot)
+        #expect(snapshot.paceReading(for: five, shownAt: fiveReset) == nil)
+        #expect(snapshot.paceReading(for: five, shownAt: fiveReset.addingTimeInterval(60)) == nil)
+        #expect(snapshot.paceReading(for: seven, shownAt: fiveReset) == snapshot.paceReading(for: seven))
+        #expect(snapshot.paceReading(for: seven) != nil)
+        #expect(snapshot.paceReading(for: .claude("c", .model("Fable")), shownAt: Self.now) == nil)
+        // A row has a reading exactly while its effective window has a reset time.
+        for shownAt in [Self.now, fiveReset] {
+            for window in status.effective(now: shownAt).windows {
+                #expect((snapshot.paceReading(for: .claude("c", window.identity), shownAt: shownAt) != nil) == (window.resetsAt != nil))
+            }
+        }
+    }
+
+    /// Spec 046 FR-008, spec 007 FR-010: the same for a Codex window, which
+    /// the effective windows show without a reset time once it has passed.
+    @Test func codexRowReadingEndsAtAResetAfterTheSnapshot() throws {
+        let fiveReset = Self.now.addingTimeInterval(Self.hour)
+        let entry = CodexLimitsEntry(observation: CodexLimitObservation(planType: "plus", observedAt: Self.now.addingTimeInterval(-600),
+                                                                        origin: .live, windows: [
+            CodexLimitWindow(lengthMinutes: 300, usedPercent: 50, resetsAt: fiveReset),
+            CodexLimitWindow(lengthMinutes: 10080, usedPercent: 40, resetsAt: Self.now.addingTimeInterval(72 * Self.hour)),
+        ]), state: .live)
+        let snapshot = Fixture.snapshot(codexLimits: ["x": entry])
+        let five = BurnWindowKey.codex("x", "5-hour")
+        let weekly = BurnWindowKey.codex("x", "weekly")
+        let atSnapshot = try #require(snapshot.paceReading(for: five))
+        #expect(snapshot.paceReading(for: five, shownAt: Self.now) == atSnapshot)
+        #expect(snapshot.paceReading(for: five, shownAt: fiveReset) == nil)
+        #expect(snapshot.paceReading(for: weekly, shownAt: fiveReset) == snapshot.paceReading(for: weekly))
+        #expect(snapshot.paceReading(for: weekly) != nil)
+        for shownAt in [Self.now, fiveReset] {
+            for window in entry.windows(now: shownAt) {
+                #expect((snapshot.paceReading(for: .codex("x", window.name), shownAt: shownAt) != nil) == (window.resetsAt != nil))
+            }
+        }
+    }
+
     /// A budget at 0% spend has a pace (spec 025 edge cases).
     @Test func budgetAtZeroSpendHasAReading() throws {
         let group = GroupEntry(spentUSD: 0, budgetUSD: 100, percent: 0, incomplete: false, window: Fixture.window,

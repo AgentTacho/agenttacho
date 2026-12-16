@@ -627,11 +627,12 @@ struct SubscriptionSection: View {
 
     /// The bar of one window from its pace reading, the one value its tick,
     /// note and color come from (spec 025 FR-030). Paces are at the fetch
-    /// time; the snapshot time only rules out windows that have reset since
-    /// (spec 011 FR-002, FR-007).
+    /// time; the presentation time `now` rules out windows that have reset
+    /// since, also after the snapshot time (spec 011 FR-002, FR-007, spec
+    /// 046 FR-008).
     private func bar(_ window: ClaudeLimit) -> RowBar {
         RowBar.make(usedPercent: window.utilizationPercent, limitReached: false, thresholds: thresholds, direction: direction,
-                    reading: window.resetsAt.flatMap { _ in snapshot?.paceReading(for: .claude(account.id, window.identity)) })
+                    reading: snapshot?.paceReading(for: .claude(account.id, window.identity), shownAt: now))
     }
 
     /// The account's thresholds, for the row and header levels (spec 030
@@ -1464,12 +1465,14 @@ struct CodexPlanSection: View {
             }
             if let limits, let now {
                 // Each window's bar from its pace reading at the observation
-                // time (spec 011 FR-002, spec 025 FR-030). A click on a row
-                // makes it the headline window (spec 027 FR-001).
+                // time, none once its reset passed by the presentation time
+                // (spec 011 FR-002, spec 025 FR-030, spec 046 FR-008). A
+                // click on a row makes it the headline window (spec 027
+                // FR-001).
                 let windows = limits.windows(now: now)
                 let headlineIndex = headline.flatMap { HeadlineWindow.codexHeadlineIndex($0.preferred, windows: windows) }
                 ForEach(Array(windows.enumerated()), id: \.element.name) { index, window in
-                    let reading = window.resetsAt.flatMap { _ in snapshot?.paceReading(for: .codex(account.id, window.name)) }
+                    let reading = snapshot?.paceReading(for: .codex(account.id, window.name), shownAt: now)
                     CodexWindowRow(window: window,
                                    fetchedWithReset: limits.observedWithReset(window.name),
                                    bar: RowBar.make(usedPercent: window.usedPercent, limitReached: window.limitReached,
