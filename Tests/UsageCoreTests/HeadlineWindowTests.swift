@@ -375,6 +375,188 @@ import Testing
     }
 }
 
+/// Spec 046 FR-004, FR-006, FR-008: the section headers built the way the
+/// dropdown builds them (`SubscriptionSection` and `CodexPlanSection` in
+/// DropdownView.swift: the presentation and its header at the presentation
+/// time, the countdown setting gated by the account's bar visibility) name
+/// and style the same window as the bar entry `BarLayout` draws at that
+/// time, with the countdown on and off.
+@Suite struct DropdownHeaderAgreementTests {
+    typealias F = RunOutMarkerBarLayoutTests
+    typealias T = ThresholdLevelBarLayoutTests
+
+    /// A presentation time ten minutes after the snapshot time, as while a
+    /// countdown is visible.
+    static let shownAt = F.now.addingTimeInterval(10 * 60)
+
+    static func config(_ thresholds: [Int], countdown: Bool, direction: DisplayDirection = .used,
+                       claude: HeadlineChoice? = nil, codex: HeadlineChoice? = nil) -> Configuration {
+        var c = T.config(thresholds, claude: claude).settingHeadline(codex, accountId: "codex")
+        c.showResetCountdown = countdown
+        c.displayDirection = direction
+        return c
+    }
+
+    static func snapshot(sub: SubscriptionEntry? = nil, codex: CodexLimitsEntry? = nil) -> UsageSnapshot {
+        var s = UsageSnapshot(generatedAt: F.now, window: F.window, windowSource: .fallback)
+        s.subscriptions["sub"] = sub
+        s.codexLimits["codex"] = codex
+        return s
+    }
+
+    /// The Claude header with the arguments of `SubscriptionSection`.
+    static func claudeHeader(_ snapshot: UsageSnapshot, _ configuration: Configuration, now: Date) -> HeadlineHeader? {
+        guard let account = configuration.account(id: "sub"), let settings = account.kind.subscription else { return nil }
+        let headline = HeadlineWindow.claudePresentation(accountId: account.id, entry: snapshot.subscriptions[account.id],
+                                                         choice: settings.headlineWindow, thresholds: settings.thresholds, now: now)
+        return headline?.header(direction: configuration.displayDirection,
+                                showResetCountdown: configuration.showResetCountdown && settings.shownInBar, now: now)
+    }
+
+    /// The Codex header with the arguments of `CodexPlanSection`.
+    static func codexHeader(_ snapshot: UsageSnapshot, _ configuration: Configuration, now: Date) -> HeadlineHeader? {
+        guard let account = configuration.account(id: "codex"), let settings = account.kind.codexSubscription else { return nil }
+        let headline = snapshot.codexLimits[account.id].flatMap {
+            HeadlineWindow.codexPresentation(accountId: account.id, entry: $0, choice: settings.headlineWindow,
+                                             thresholds: settings.thresholds, now: now)
+        }
+        return headline?.header(direction: configuration.displayDirection,
+                                showResetCountdown: configuration.showResetCountdown && settings.shownInBar, now: now)
+    }
+
+    static func bar(_ snapshot: UsageSnapshot, _ configuration: Configuration, now: Date, id: String) -> BarItem? {
+        BarLayout.segments(snapshot: snapshot, configuration: configuration, now: now).first { $0.id == id }
+    }
+
+    /// Both surfaces show `tag` at `level`; the header shows `percent`, and
+    /// the bar either the same percent or, with `countdown`, the countdown
+    /// in its place (FR-006).
+    static func expectAgreement(_ header: HeadlineHeader?, _ item: BarItem?, tag: String?, percent: String, level: BarLevel,
+                                countdown: Bool, sourceLocation: SourceLocation = #_sourceLocation) {
+        #expect(header != nil, sourceLocation: sourceLocation)
+        #expect(item != nil, sourceLocation: sourceLocation)
+        #expect(header?.tag == tag, sourceLocation: sourceLocation)
+        #expect(item?.tag == tag, sourceLocation: sourceLocation)
+        #expect(header?.level == level, sourceLocation: sourceLocation)
+        #expect(item?.level == level, sourceLocation: sourceLocation)
+        #expect(header?.value == percent, sourceLocation: sourceLocation)
+        if countdown {
+            #expect(item?.value.hasPrefix("↻") == true, sourceLocation: sourceLocation)
+            #expect(item?.countdownResetsAt != nil, sourceLocation: sourceLocation)
+        } else {
+            #expect(item?.value == percent, sourceLocation: sourceLocation)
+            #expect(item?.countdownResetsAt == nil, sourceLocation: sourceLocation)
+        }
+    }
+
+    /// A real limit on the 5-hour window and on the default 7-day window, a
+    /// threshold override and a calm account. The default window's tag
+    /// shows only with its countdown (FR-004).
+    @Test(arguments: [true, false])
+    func claudeHeaderMatchesTheBar(countdown: Bool) {
+        let config = Self.config([80, 90], countdown: countdown)
+        let cases: [(SubscriptionEntry, String?, String, BarLevel, Bool)] = [
+            (F.sub(seven: 40, five: 100), "5h", "100%", .critical, countdown),
+            (F.sub(seven: 100, five: 40), countdown ? "7d" : nil, "100%", .critical, countdown),
+            (F.sub(seven: 40, five: 85), "5h", "85%", .warning, false),
+            (F.sub(seven: 40, five: 10), nil, "40%", .normal, false),
+        ]
+        for (sub, tag, percent, level, hasCountdown) in cases {
+            let snapshot = Self.snapshot(sub: sub)
+            Self.expectAgreement(Self.claudeHeader(snapshot, config, now: Self.shownAt),
+                                 Self.bar(snapshot, config, now: Self.shownAt, id: "sub"),
+                                 tag: tag, percent: percent, level: level, countdown: hasCountdown)
+        }
+        // A chosen window keeps its tag in both.
+        let chosen = Self.config([80, 90], countdown: countdown, claude: .claude(.fiveHour))
+        let snapshot = Self.snapshot(sub: F.sub(seven: 40, five: 30))
+        Self.expectAgreement(Self.claudeHeader(snapshot, chosen, now: Self.shownAt),
+                             Self.bar(snapshot, chosen, now: Self.shownAt, id: "sub"),
+                             tag: "5h", percent: "30%", level: .normal, countdown: false)
+    }
+
+    /// The same for a Codex plan: a reached 5-hour window below 100%, a
+    /// full default weekly window, a threshold override, a warning on the
+    /// default window and a chosen window.
+    @Test(arguments: [true, false])
+    func codexHeaderMatchesTheBar(countdown: Bool) {
+        let config = Self.config([80, 90], countdown: countdown)
+        let cases: [(CodexLimitsEntry, String?, String, BarLevel, Bool)] = [
+            (F.codex(five: 32, weekly: 60, fiveReached: true), "5h", "32%", .critical, countdown),
+            (F.codex(five: 10, weekly: 100), countdown ? "wk" : nil, "100%", .critical, countdown),
+            (F.codex(five: 85, weekly: 40), "5h", "85%", .warning, false),
+            (F.codex(five: 10, weekly: 85), nil, "85%", .warning, false),
+        ]
+        for (entry, tag, percent, level, hasCountdown) in cases {
+            let snapshot = Self.snapshot(codex: entry)
+            Self.expectAgreement(Self.codexHeader(snapshot, config, now: Self.shownAt),
+                                 Self.bar(snapshot, config, now: Self.shownAt, id: "codex"),
+                                 tag: tag, percent: percent, level: level, countdown: hasCountdown)
+        }
+        let chosen = Self.config([80, 90], countdown: countdown, codex: .codexWindow("5-hour"))
+        let snapshot = Self.snapshot(codex: F.codex(five: 30, weekly: 40))
+        Self.expectAgreement(Self.codexHeader(snapshot, chosen, now: Self.shownAt),
+                             Self.bar(snapshot, chosen, now: Self.shownAt, id: "codex"),
+                             tag: "5h", percent: "30%", level: .normal, countdown: false)
+    }
+
+    /// FR-008: a reset between the snapshot time and the presentation time
+    /// ends the override in the header and the bar together, without a new
+    /// snapshot.
+    @Test(arguments: [true, false])
+    func aResetAfterTheSnapshotEndsTheOverrideInBoth(countdown: Bool) {
+        let afterReset = F.now.addingTimeInterval(3 * 3600)
+        let config = Self.config([80, 90], countdown: countdown)
+        let snapshot = Self.snapshot(sub: F.sub(seven: 40, five: 100), codex: F.codex(five: 100, weekly: 40, fiveReached: true))
+        Self.expectAgreement(Self.claudeHeader(snapshot, config, now: afterReset), Self.bar(snapshot, config, now: afterReset, id: "sub"),
+                             tag: nil, percent: "40%", level: .normal, countdown: false)
+        Self.expectAgreement(Self.codexHeader(snapshot, config, now: afterReset), Self.bar(snapshot, config, now: afterReset, id: "codex"),
+                             tag: nil, percent: "40%", level: .normal, countdown: false)
+    }
+
+    /// Spec 030 FR-009 with FR-006: in direction remaining the header shows
+    /// what is left while the bar shows the countdown, under the same tag.
+    @Test func remainingDirectionKeepsTheTagWithTheCountdown() {
+        let config = Self.config([80, 90], countdown: true, direction: .remaining)
+        let snapshot = Self.snapshot(sub: F.sub(seven: 100, five: 40), codex: F.codex(five: 32, weekly: 60, fiveReached: true))
+        Self.expectAgreement(Self.claudeHeader(snapshot, config, now: Self.shownAt), Self.bar(snapshot, config, now: Self.shownAt, id: "sub"),
+                             tag: "7d", percent: "0%", level: .critical, countdown: true)
+        Self.expectAgreement(Self.codexHeader(snapshot, config, now: Self.shownAt),
+                             Self.bar(snapshot, config, now: Self.shownAt, id: "codex"),
+                             tag: "5h", percent: "68%", level: .critical, countdown: true)
+    }
+
+    /// An account hidden from the bar has no entry, and its header shows no
+    /// countdown tag: the dropdown passes the countdown setting only for an
+    /// account shown in the bar. Its level still comes from the shown window.
+    @Test func hiddenAccountHeaderTakesNoCountdownTag() throws {
+        var config = Self.config([80, 90], countdown: true)
+        for index in config.accounts.indices {
+            switch config.accounts[index].kind {
+            case .subscription(var settings):
+                settings.shownInBar = false
+                config.accounts[index].kind = .subscription(settings)
+            case .codexSubscription(var settings):
+                settings.shownInBar = false
+                config.accounts[index].kind = .codexSubscription(settings)
+            case .tokenBased:
+                break
+            }
+        }
+        let snapshot = Self.snapshot(sub: F.sub(seven: 100, five: 40), codex: F.codex(five: 10, weekly: 100))
+        #expect(Self.bar(snapshot, config, now: Self.shownAt, id: "sub") == nil)
+        #expect(Self.bar(snapshot, config, now: Self.shownAt, id: "codex") == nil)
+        let claude = try #require(Self.claudeHeader(snapshot, config, now: Self.shownAt))
+        #expect(claude.tag == nil)
+        #expect(claude.value == "100%")
+        #expect(claude.level == .critical)
+        let codex = try #require(Self.codexHeader(snapshot, config, now: Self.shownAt))
+        #expect(codex.tag == nil)
+        #expect(codex.value == "100%")
+        #expect(codex.level == .critical)
+    }
+}
+
 /// spec 040 FR-009 to FR-011: the headline of a Claude window list.
 @Suite struct ClaudeHeadlineWindowListTests {
     static let now = ClaudeHeadlineWindowTests.now
