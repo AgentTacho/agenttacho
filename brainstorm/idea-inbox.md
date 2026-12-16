@@ -1390,3 +1390,57 @@ Suggested next five: pick from the 3-star entries (explicit-group-management mov
 - **Summary**: A decision log committed to a repository counts like Claude Code's own, and rows with future timestamps are kept.
 
 > Dropping rows later than now plus a small skew, and saying in the README that a committed log counts too, would limit inflation from foreign files.
+
+### opencode-mixed-layout-precedence
+
+- **Source**: deep-review
+- **Date**: 2026-12-16
+- **Reference**: 047-opencode-v2-reader
+- **Summary**: A database holding both layouts' ordinary tables reads as v1 per spec 047's clarification, but the upstream v2.5.1 migration retains the v1 tables, so new 2.x messages on a migrated database do not count.
+
+> Either a marker-based 2.x selection for completed migrations or a diagnostic line for mixed databases would close the gap; needs a spec decision because the clarification explicitly chose v1-first.
+
+### opencode-incomplete-id-observation
+
+- **Source**: deep-review
+- **Date**: 2026-12-16
+- **Reference**: 047-opencode-v2-reader
+- **Summary**: The incomplete-message set is re-queried on every refresh with no age or size bound, and nothing observes its growth.
+
+> A one-time log note when the set exceeds a threshold, or an age bound (needs a spec amendment to FR-004), would keep abandoned streaming rows from silently growing per-refresh work.
+
+### opencode-layout-change-log-line
+
+- **Source**: deep-review
+- **Date**: 2026-12-16
+- **Reference**: 047-opencode-v2-reader
+- **Summary**: A layout change resets a database's whole incremental state with no diagnostic line, so a migration that drops history looks like a mystery drop in usage.
+
+> One "layout changed, reading as new" line next to the per-database summary would make the central migration scenario diagnosable; FR-005's no-layout-mention rule covers only empty databases.
+
+### opencode-collect-extraction
+
+- **Source**: deep-review
+- **Date**: 2026-12-16
+- **Reference**: 047-opencode-v2-reader
+- **Summary**: `OpenCodeSource.collect` mixes refresh-level policy with the six-field per-database state machine in about 245 lines.
+
+> Extracting the per-database read into a named method would make the watermark, incomplete and layout invariants reviewable on their own.
+
+### opencode-duplicate-id-test
+
+- **Source**: deep-review
+- **Date**: 2026-12-16
+- **Reference**: 047-opencode-v2-reader
+- **Summary**: No test puts the same message id into two wildcard-matched databases, the copied-profile scenario where duplicated ids plausibly occur.
+
+> Pinning that both records count (per-database keying) would catch a future switch to global id keyging that silently drops a profile.
+
+### opencode-time-updated-index
+
+- **Source**: deep-review
+- **Date**: 2026-12-16
+- **Reference**: 047-opencode-v2-reader
+- **Summary**: The 2.x schema indexes `session_message` by session and creation time, not by `time_updated`, so the incremental queries may scan history as databases grow (v1 shares the pattern).
+
+> An `EXPLAIN QUERY PLAN` check on a large database would tell whether a bounded strategy or an upstream index request is worth a spec change.
