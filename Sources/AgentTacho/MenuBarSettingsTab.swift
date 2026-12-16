@@ -16,6 +16,13 @@ struct MenuBarSettingsTab: View {
     @State private var selection: String?
     @State private var previewTick: Date?
 
+    /// The preview's presentation time and its next countdown tick, which
+    /// together restart the preview's wait (spec 046 FR-008).
+    private struct PreviewSchedule: Equatable {
+        let now: Date
+        let next: Date?
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             preview
@@ -79,16 +86,17 @@ struct MenuBarSettingsTab: View {
         // Spec 046 FR-008, FR-009: the draft can show an active countdown
         // even while the live setting is off.
         .onAppear { previewTick = .now }
-        .task(id: nextUpdate) {
+        // A clock change redraws at the new wall clock (spec 046 FR-008).
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange)) { _ in previewTick = .now }
+        // Every redraw presents at the wall clock and counts the next tick
+        // from there; the presentation time in the id restarts the wait
+        // even when a redraw just before a tick keeps the same tick.
+        .task(id: PreviewSchedule(now: now, next: nextUpdate)) {
             guard let nextUpdate else { return }
-            // Waits again when a backward clock correction ends the sleep
-            // early (spec 046 FR-008).
-            while let wait = BarLayout.countdownWait(until: nextUpdate, now: .now) {
-                do {
-                    try await Task.sleep(for: .seconds(wait))
-                } catch {
-                    return
-                }
+            do {
+                try await Task.sleep(for: .seconds(nextUpdate.timeIntervalSince(now)))
+            } catch {
+                return
             }
             guard !Task.isCancelled else { return }
             previewTick = .now

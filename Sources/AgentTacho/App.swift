@@ -70,6 +70,7 @@ final class AppModel {
     /// Whether the running timer is the adaptive one (spec 016 FR-001).
     @ObservationIgnored private var currentAdaptive = true
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
+    @ObservationIgnored private var clockObserver: NSObjectProtocol?
     @ObservationIgnored private var conditionsMonitor: SystemConditionsMonitor?
     @ObservationIgnored private var thresholdTracker = ThresholdTracker()
     /// Credential notifications (spec 014): baseline per account, one
@@ -145,6 +146,7 @@ final class AppModel {
 
         startConsumingSnapshots()
         observeWake()
+        observeClockChange()
         restartTimer(interval: configStore.current.refreshIntervalSeconds, adaptive: configStore.current.adaptiveRefresh)
         // Launch cleanup only: the configuration file is not loaded yet
         // (`store.current` is still the default), so the schedule starts
@@ -239,22 +241,21 @@ final class AppModel {
 
     /// Re-arm only while there is a visible countdown (spec 046 FR-008).
     /// The task redraws and resolves the cached windows without a refresh.
+    /// Every redraw presents at the wall clock, never ahead of it, and the
+    /// next tick counts from there, so after a wake, a clock change or a
+    /// sleep that ends early or late by the wall clock the countdown shows
+    /// the time really left.
     private func updateCountdownPresentation(now: Date = .now) {
         countdownTask?.cancel()
         countdownTask = nil
-        guard let snapshot else { return }
-        let presentationTime = max(now, snapshot.generatedAt)
-        subscriptionPresentationTime = presentationTime
-        guard let next = BarLayout.nextCountdownUpdate(items: barItems, now: presentationTime) else { return }
+        guard snapshot != nil else { return }
+        subscriptionPresentationTime = now
+        guard let next = BarLayout.nextCountdownUpdate(items: barItems, now: now) else { return }
         countdownTask = Task { [weak self] in
-            // Re-read the wall clock after each sleep: a backward clock
-            // correction can end it before the update is due (spec 046 FR-008).
-            while let wait = BarLayout.countdownWait(until: next, now: .now) {
-                do {
-                    try await Task.sleep(for: .seconds(wait))
-                } catch {
-                    return
-                }
+            do {
+                try await Task.sleep(for: .seconds(next.timeIntervalSince(now)))
+            } catch {
+                return
             }
             guard !Task.isCancelled else { return }
             self?.updateCountdownPresentation()
@@ -702,6 +703,21 @@ final class AppModel {
             Task { await coordinator.requestRefresh(trigger: .wake) }
             // A check that came due during sleep runs shortly after wake (spec 013 FR-001).
             Task { @MainActor in updater.handleWake() }
+        }
+    }
+
+    /// A change of the system clock moves every countdown at once, so the
+    /// bar and the subscription sections are presented again at the new
+    /// wall clock and the next tick counts from there. Also without a
+    /// visible countdown: a clock set back can bring one back (spec 046
+    /// FR-008).
+    private func observeClockChange() {
+        clockObserver = NotificationCenter.default.addObserver(
+            forName: .NSSystemClockDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.updateCountdownPresentation()
+            }
         }
     }
 

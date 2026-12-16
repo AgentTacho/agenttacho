@@ -150,29 +150,34 @@ import Testing
         #expect(BarLayout.nextCountdownUpdate(items: [last], now: tick) == reset)
     }
 
-    /// Spec 046 FR-008: a sleep counts elapsed time, so after the clock was
-    /// set back during it, the task wakes before the update is due by the
-    /// wall clock. It waits again, and the bar at the wall clock time still
-    /// shows the countdown instead of the reset.
-    @Test func wakingBeforeTheUpdateIsDueWaitsAgain() throws {
+    /// Spec 046 FR-008: each redraw presents at the wall clock, never ahead
+    /// of it, and counts the next tick from there. The bar shows `1m` with
+    /// the tick at the reset; the clock then goes back five minutes. The
+    /// redraw after the wake or the clock change shows the five minutes
+    /// left by the wall clock and ticks a minute later, not at the old
+    /// deadline. A clock moved past the reset shows the percent at once.
+    @Test func clockSetBackShowsTheTimeLeftByTheWallClock() throws {
         let reset = Self.now.addingTimeInterval(30)
         let snapshot = Self.snapshot(five: 100, fiveResetsAt: reset)
         var config = F.config()
         config.showResetCountdown = true
         let item = try #require(BarLayout.segments(snapshot: snapshot, configuration: config, now: Self.now).first)
-        let next = try #require(BarLayout.nextCountdownUpdate(items: [item], now: Self.now))
-        #expect(next == reset)
-        #expect(BarLayout.countdownWait(until: next, now: Self.now) == 30)
+        #expect(item.value == "↻1m")
+        #expect(BarLayout.nextCountdownUpdate(items: [item], now: Self.now) == reset)
 
         // The sleep ended after 30 seconds, but the clock went back 5 minutes.
         let woke = reset.addingTimeInterval(-300)
-        #expect(BarLayout.countdownWait(until: next, now: woke) == 300)
-        let still = try #require(BarLayout.segments(snapshot: snapshot, configuration: config, now: woke).first)
-        #expect(still.value == "↻5m")
-        #expect(still.overLimit)
+        let setBack = try #require(BarLayout.segments(snapshot: snapshot, configuration: config, now: woke).first)
+        #expect(setBack.value == "↻5m")
+        #expect(setBack.overLimit)
+        #expect(BarLayout.nextCountdownUpdate(items: [setBack], now: woke) == woke.addingTimeInterval(60))
 
-        #expect(BarLayout.countdownWait(until: next, now: next) == nil)
-        #expect(BarLayout.countdownWait(until: next, now: next.addingTimeInterval(1)) == nil)
+        // The clock went forward past the reset instead.
+        let late = reset.addingTimeInterval(120)
+        let passed = try #require(BarLayout.segments(snapshot: snapshot, configuration: config, now: late).first)
+        #expect(passed.value == "40%")
+        #expect(passed.tag == nil)
+        #expect(BarLayout.nextCountdownUpdate(items: [passed], now: late) == nil)
     }
 
     @Test func realLimitWithLatestResetWinsEvenWhenCountdownIsOff() throws {
