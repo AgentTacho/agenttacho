@@ -1,8 +1,13 @@
 import Foundation
 
-/// The window in effect for one subscription account at one snapshot (spec
-/// 027 Key Entities "Resolved headline"): it decides the section header's
-/// bold percent and the bar entry's value, level and markers (FR-007).
+/// One window of a subscription account resolved at one snapshot (spec 027
+/// Key Entities "Resolved headline"): the preferred or the shown window of
+/// a `SubscriptionHeadline`. The shown window gives the bar entry its pace
+/// and burn markers (spec 011 FR-012, spec 017 FR-008) and its window name.
+/// The level the bar and the section header draw is
+/// `SubscriptionHeadline.level`, the level that won the Attention ranking
+/// of all windows, and the percent is `SubscriptionHeadline.percent` (spec
+/// 046 FR-002, FR-004).
 public struct ResolvedHeadline: Equatable, Sendable {
     /// The Claude window, set for a Claude subscription.
     public let claudeWindow: ClaudeWindow?
@@ -48,10 +53,13 @@ public struct ResolvedHeadline: Equatable, Sendable {
 /// the tag in the secondary color and regular weight, then the bold value
 /// in its level color (spec 030 FR-005).
 public struct HeadlineHeader: Equatable, Sendable {
-    /// Nil for the default window.
+    /// The shown window's tag (spec 027 FR-008): nil for the default
+    /// window, except during an override or a countdown, where the default
+    /// window shows its tag too (spec 046 FR-004, see
+    /// `SubscriptionHeadline.tag(showingCountdown:)`).
     public let tag: String?
-    /// The percent in the display direction, "58%" (spec 030 FR-009); a
-    /// window without values has no header.
+    /// The percent in the display direction, "58%" (spec 030 FR-009). An
+    /// account without values has no `SubscriptionHeadline`, so no header.
     public let value: String
     /// The same level as the account's bar entry (spec 046 FR-004).
     public let level: BarLevel

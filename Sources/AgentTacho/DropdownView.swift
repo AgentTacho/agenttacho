@@ -1563,9 +1563,10 @@ struct CodexWindowRow: View {
 
 /// The headline part of a subscription section header (spec 027 FR-008,
 /// clarification): the tag in the secondary color and regular weight
-/// directly before the bold percent; only the bold percent for the default
-/// window, as before. The bold percent takes the level color (spec 030
-/// FR-005).
+/// directly before the bold percent. The default window shows only the
+/// bold percent, except during an override or a countdown, where it shows
+/// its tag too (spec 046 FR-004). The bold percent takes the shown
+/// window's level color (spec 030 FR-005, spec 046 FR-004).
 struct HeadlineHeaderText: View {
     /// The current panel's text colors (spec 032 FR-007).
     @Environment(\.dropdownColors) private var colors
