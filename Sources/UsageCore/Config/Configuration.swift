@@ -624,6 +624,19 @@ public struct Account: Codable, Equatable, Sendable, Identifiable {
     /// token-based account (spec 037 FR-006, research R5).
     public var harness: Harness { kind.sessionHarness }
 
+    /// Whether the account's Claude subscription or Codex plan has its
+    /// entry in the menu bar (spec 046 FR-005, edge cases). False when it
+    /// is hidden there, so no window row is said to be in the menu bar, and
+    /// for a token-based account, which has no subscription entry; its
+    /// budget and share entries follow their own settings (spec 004).
+    public var subscriptionShownInBar: Bool {
+        switch kind {
+        case .subscription(let settings): return settings.shownInBar
+        case .codexSubscription(let settings): return settings.shownInBar
+        case .tokenBased: return false
+        }
+    }
+
     /// A nil `icon` means the default icon for `kind` (FR-002).
     public init(id: String = UUID().uuidString, icon: String? = nil, displayName: String, kind: AccountKind,
                 customMarker: String? = nil, timeFormat: TimeFormat = .relative) {
@@ -1413,6 +1426,14 @@ public struct Configuration: Codable, Equatable, Sendable {
     public var showResetCountdown: Bool {
         get { showResetCountdownValue ?? true }
         set { showResetCountdownValue = newValue ? nil : false }
+    }
+
+    /// Whether the dropdown section of `account` may show the countdown's
+    /// tag in its header: the setting is on and the account's subscription
+    /// entry is in the menu bar, the only place a countdown shows (spec 046
+    /// FR-006, FR-009, edge cases).
+    public func showsResetCountdown(for account: Account) -> Bool {
+        showResetCountdown && account.subscriptionShownInBar
     }
     /// Whether bar entries projected to run out before their reset carry
     /// the marker (spec 011 FR-014). Presentation only; true when absent.

@@ -227,7 +227,7 @@ struct DropdownView: View {
                 let entry = snapshot?.subscriptions[account.id]
                 SubscriptionSection(account: account, entry: entry, snapshot: snapshot,
                                     now: subscriptionTime ?? now, times: times, direction: configuration.displayDirection,
-                                    showResetCountdown: configuration.showResetCountdown && settings.shownInBar,
+                                    showResetCountdown: configuration.showsResetCountdown(for: account),
                                     shotIndex: shotClaudeAccountIds.firstIndex(of: account.id),
                                     headline: HeadlineWindow.claudePresentation(accountId: account.id, entry: entry,
                                                                                 choice: settings.headlineWindow,
@@ -240,7 +240,7 @@ struct DropdownView: View {
                 CodexPlanSection(account: account, entry: snapshot?.codexPlanTokens[account.id],
                                  limits: limits, now: subscriptionTime, snapshot: snapshot, times: times,
                                  direction: configuration.displayDirection,
-                                 showResetCountdown: configuration.showResetCountdown && settings.shownInBar,
+                                 showResetCountdown: configuration.showsResetCountdown(for: account),
                                  headline: limits.flatMap {
                                      HeadlineWindow.codexPresentation(accountId: account.id, entry: $0,
                                                                       choice: settings.headlineWindow,
@@ -642,9 +642,9 @@ struct SubscriptionSection: View {
     }
 
     /// False when the account is hidden from the menu bar, for the rows'
-    /// VoiceOver labels (spec 046 FR-005).
+    /// VoiceOver labels and actions (spec 046 FR-005).
     private var isInMenuBar: Bool {
-        account.kind.subscription?.shownInBar ?? true
+        account.subscriptionShownInBar
     }
 
     /// The section's identifier for the capture (spec 031 FR-010a).
@@ -1456,9 +1456,9 @@ struct CodexPlanSection: View {
     }
 
     /// False when the plan is hidden from the menu bar, for the rows'
-    /// VoiceOver labels (spec 046 FR-005).
+    /// VoiceOver labels and actions (spec 046 FR-005).
     private var isInMenuBar: Bool {
-        account.kind.codexSubscription?.shownInBar ?? true
+        account.subscriptionShownInBar
     }
 
     var body: some View {

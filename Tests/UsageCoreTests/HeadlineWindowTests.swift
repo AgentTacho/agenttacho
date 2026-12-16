@@ -410,7 +410,7 @@ import Testing
         let headline = HeadlineWindow.claudePresentation(accountId: account.id, entry: snapshot.subscriptions[account.id],
                                                          choice: settings.headlineWindow, thresholds: settings.thresholds, now: now)
         return headline?.header(direction: configuration.displayDirection,
-                                showResetCountdown: configuration.showResetCountdown && settings.shownInBar, now: now)
+                                showResetCountdown: configuration.showsResetCountdown(for: account), now: now)
     }
 
     /// The Codex header with the arguments of `CodexPlanSection`.
@@ -421,7 +421,7 @@ import Testing
                                              thresholds: settings.thresholds, now: now)
         }
         return headline?.header(direction: configuration.displayDirection,
-                                showResetCountdown: configuration.showResetCountdown && settings.shownInBar, now: now)
+                                showResetCountdown: configuration.showsResetCountdown(for: account), now: now)
     }
 
     static func bar(_ snapshot: UsageSnapshot, _ configuration: Configuration, now: Date, id: String) -> BarItem? {

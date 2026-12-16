@@ -3248,3 +3248,46 @@ extension AdditionalSessionDirectoryCodingTests {
         #expect(!decoded.needsNetworkRefresh(comparedTo: old))
     }
 }
+
+/// Spec 046 FR-005, FR-006, FR-009 and edge cases: the dropdown asks
+/// UsageCore whether an account's subscription entry is in the menu bar
+/// and whether its header may show the countdown tag, so the view keeps
+/// no copy of either rule.
+@Suite struct SubscriptionMenuBarVisibilityTests {
+    static func accounts(shownInBar: Bool) -> [Account] {
+        [Account(id: "sub", displayName: "Max", kind: .subscription(SubscriptionSettings(shownInBar: shownInBar))),
+         Account(id: "codex", displayName: "Codex", kind: .codexSubscription(CodexSubscriptionSettings(shownInBar: shownInBar)))]
+    }
+
+    /// A token-based account has no subscription entry, even with its own
+    /// budget in the bar, so it never shows a countdown.
+    static let tokenBased = Account(id: "api", displayName: "API",
+                                    kind: .tokenBased(TokenBasedSettings(membership: .ownBudget(BudgetSettings(budgetUSD: 300)))))
+
+    @Test func hiddenSubscriptionAndCodexPlanAreNotInTheMenuBarAndShowNoCountdown() {
+        for countdown in [true, false] {
+            var config = Configuration.default
+            config.showResetCountdown = countdown
+            for account in Self.accounts(shownInBar: false) {
+                #expect(!account.subscriptionShownInBar, "\(account.id)")
+                #expect(!config.showsResetCountdown(for: account), "\(account.id), countdown \(countdown)")
+            }
+        }
+    }
+
+    @Test func shownSubscriptionAndCodexPlanFollowTheCountdownSetting() {
+        for countdown in [true, false] {
+            var config = Configuration.default
+            config.showResetCountdown = countdown
+            for account in Self.accounts(shownInBar: true) {
+                #expect(account.subscriptionShownInBar, "\(account.id)")
+                #expect(config.showsResetCountdown(for: account) == countdown, "\(account.id), countdown \(countdown)")
+            }
+        }
+    }
+
+    @Test func tokenBasedAccountHasNoSubscriptionEntry() {
+        #expect(!Self.tokenBased.subscriptionShownInBar)
+        #expect(!Configuration.default.showsResetCountdown(for: Self.tokenBased))
+    }
+}
