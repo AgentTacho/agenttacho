@@ -1,6 +1,6 @@
 # Brainstorm Overview
 
-Last updated: 2026-12-12
+Last updated: 2026-12-16
 
 ## Sessions
 
@@ -13,6 +13,7 @@ Last updated: 2026-12-12
 | 44 | 2026-11-10 | no-limit-groups | active | - | - |
 | 45 | 2026-11-12 | claude-automode-classifier-usage | active | - | - |
 | 46 | 2026-12-12 | severe-window-countdown | active | - | - |
+| 47 | 2026-12-16 | opencode-v2-reader | active | - | [#15](https://github.com/AgentTacho/agenttacho/issues/15) |
 
 ## Open Threads
 - Native form of each footer part in the NSMenu (status row, update line, source error lines) (from #36)
@@ -37,6 +38,12 @@ Last updated: 2026-12-12
 - Tie-break between higher percent and latest reset when several windows are at the limit (from #46)
 - Countdown edge formats (whole days, under a minute, reset passed before the next refresh) and entry width while ticking (from #46)
 - Countdown for a reached Codex limit below 100%, setting key name, and whether the countdown earns a landing page card now (from #46)
+- Whether OpenCode 2.x `time_updated` can be earlier than `time.completed`, or the one-hour margin stays a documented choice (from #47)
+- Whether forked OpenCode 2.x sessions copy their parent's messages and would count twice (from #47)
+- Whether 2.x `tokens.output` excludes reasoning as in v1 (from #47)
+- Meaning of `model.variant`, `native` and `idle` messages for usage (from #47)
+- Account mapping and prices for the `opencode` and `enmaas` providers: here or in account matching (spec 037) (from #47)
+- Whether Settings suggests the aprofile wildcard path when it finds profile databases (from #47)
 
 ## Parked Ideas
 - Translucent dropdown (#35)
