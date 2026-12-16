@@ -1421,27 +1421,22 @@ import Testing
         #expect(BarLayout.segments(snapshot: s, configuration: c).first { $0.id == "sub" }?.runOutGlyph == "↗")
     }
 
-    /// The section header follows the direction like the bar entry.
+    /// The section header follows the direction like the bar entry, with
+    /// "left" in the accessibility value only in remaining (FR-009).
     @Test func headerInRemaining() {
-        let sub = F.sub(seven: 70)
-        let headline = HeadlineWindow.claude(accountId: "sub", status: sub.status, choice: nil, now: F.now)
-        let header = HeadlineWindow.claudeHeader(headline, entry: sub, thresholds: [80, 90], direction: .remaining, now: F.now)
+        let claude = HeadlineWindow.claudePresentation(accountId: "sub", entry: F.sub(seven: 70), choice: nil,
+                                                       thresholds: [80, 90], now: F.now)
+        let header = claude?.header(direction: .remaining)
         #expect(header?.value == "30%")
         #expect(header?.accessibilityValue == "30% left")
-        let used = HeadlineWindow.claudeHeader(headline, entry: sub, thresholds: [80, 90], direction: .used, now: F.now)
+        let used = claude?.header(direction: .used)
         #expect(used?.value == "70%")
         #expect(used?.accessibilityValue == "70%")
         #expect(used?.level == header?.level)
-        let codex = F.codex(weekly: 60)
-        let codexHeadline = HeadlineWindow.codex(accountId: "codex", entry: codex, choice: nil, now: F.now)
-        let codexHeader = HeadlineWindow.codexHeader(codexHeadline, entry: codex, thresholds: [], direction: .remaining, now: F.now)
-        #expect(codexHeader?.value == "40%")
-        #expect(codexHeader?.accessibilityValue == "40% left")
-        // An absent chosen window shows the default in the direction (spec 040 FR-010).
-        let noFive = SubscriptionEntry(status: SubscriptionStatus(windows: [.sevenDay(70, resetsAt: F.window.end)], fetchedAt: F.now),
-                                       state: .ok)
-        let fiveHeadline = HeadlineWindow.claude(accountId: "sub", status: noFive.status, choice: .claude(.fiveHour), now: F.now)
-        #expect(HeadlineWindow.claudeHeader(fiveHeadline, entry: noFive, thresholds: [], direction: .remaining, now: F.now)?.value == "30%")
+        let codex = HeadlineWindow.codexPresentation(accountId: "codex", entry: F.codex(weekly: 60), choice: nil,
+                                                     thresholds: [], now: F.now)?.header(direction: .remaining)
+        #expect(codex?.value == "40%")
+        #expect(codex?.accessibilityValue == "40% left")
     }
 }
 

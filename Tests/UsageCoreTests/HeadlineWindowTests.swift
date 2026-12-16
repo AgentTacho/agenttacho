@@ -135,30 +135,6 @@ import Testing
         #expect(headline.pace == nil)
     }
 
-    /// spec 027 FR-008: the section header shows the tag before the bold
-    /// percent, "--" for a chosen fixed window without values, and with the
-    /// default window exactly what it shows today.
-    @Test func sectionHeader() {
-        let status = Self.status()
-        #expect(HeadlineWindow.header(Self.resolve(status, nil), state: .ok) == HeadlineHeader(tag: nil, value: "70%"))
-        #expect(HeadlineWindow.header(Self.resolve(status, .claude(.fiveHour)), state: .ok) == HeadlineHeader(tag: "5h", value: "58%"))
-        // spec 040 FR-010: an absent chosen window shows the default.
-        #expect(HeadlineWindow.header(Self.resolve(Self.status(five: nil), .claude(.fiveHour)), state: .ok)
-                == HeadlineHeader(tag: nil, value: "70%"))
-        #expect(HeadlineWindow.header(Self.resolve(nil, .claude(.fiveHour)), state: .stale(lastGoodAt: nil, error: "x")) == nil)
-        // spec 040 FR-009: without a 7-day window the 5-hour window is the
-        // default; without any plan window there is no percent, as before.
-        #expect(HeadlineWindow.header(Self.resolve(Self.status(seven: nil), nil), state: .ok) == HeadlineHeader(tag: nil, value: "58%"))
-        #expect(HeadlineWindow.header(Self.resolve(Self.status(five: nil, seven: nil), nil), state: .ok) == nil)
-        // Before the first values and when not signed in: nothing.
-        #expect(HeadlineWindow.header(Self.resolve(nil, .claude(.fiveHour)), state: nil) == nil)
-        #expect(HeadlineWindow.header(Self.resolve(nil, .claude(.fiveHour)), state: .notSignedIn) == nil)
-        // A Codex headline always has a percent.
-        let codex = HeadlineWindow.codex(accountId: "c", entry: CodexHeadlineWindowTests.plus, choice: .codexWindow("5-hour"),
-                                         now: Self.now)
-        #expect(codex?.header == HeadlineHeader(tag: "5h", value: "40%"))
-    }
-
     /// What a click on each row stores: the 7-day row clears the choice.
     @Test func choiceForClaudeRows() {
         let status = Self.status(models: [Self.fable])
@@ -290,91 +266,6 @@ import Testing
     }
 }
 
-/// spec 030 FR-005: the section header's bold percent has
-/// the same level as the bar entry, cross-window rules included, because
-/// both come from one decision in `BarLayout`.
-@Suite struct HeadlineHeaderLevelTests {
-    typealias F = RunOutMarkerBarLayoutTests
-    typealias T = ThresholdLevelBarLayoutTests
-
-    static func claude(_ sub: SubscriptionEntry, _ thresholds: [Int], _ choice: HeadlineChoice? = nil) -> (HeadlineHeader?, BarItem?) {
-        let headline = HeadlineWindow.claude(accountId: "sub", status: sub.status, choice: choice, now: F.now)
-        let header = HeadlineWindow.claudeHeader(headline, entry: sub, thresholds: thresholds, direction: .used, now: F.now)
-        return (header, T.items(T.config(thresholds, claude: choice), sub: sub)["sub"])
-    }
-
-    static func codex(_ entry: CodexLimitsEntry, _ thresholds: [Int], _ choice: HeadlineChoice? = nil) -> (HeadlineHeader?, BarItem?) {
-        let headline = HeadlineWindow.codex(accountId: "codex", entry: entry, choice: choice, now: F.now)
-        let header = HeadlineWindow.codexHeader(headline, entry: entry, thresholds: thresholds, direction: .used, now: F.now)
-        let config = T.config(thresholds).settingHeadline(choice, accountId: "codex")
-        return (header, T.items(config, codex: entry)["codex"])
-    }
-
-    @Test func claudeHeaderMatchesTheBarEntry() throws {
-        let cases: [(SubscriptionEntry, [Int], HeadlineChoice?, BarLevel, Bool)] = [
-            (F.sub(seven: 91), [80, 90], nil, .critical, false),
-            (F.sub(seven: 85), [80, 90], nil, .warning, false),
-            (F.sub(seven: 79), [80, 90], nil, .normal, false),
-            (F.sub(seven: 100), [], nil, .critical, true),
-            // The 7-day window at 100% while the 5-hour window is the headline.
-            (F.sub(seven: 100, five: 40), [80, 90], .claude(.fiveHour), .critical, true),
-            (F.sub(seven: 30, five: 85), [80, 90], .claude(.fiveHour), .warning, false),
-        ]
-        for (sub, thresholds, choice, level, overLimit) in cases {
-            let (header, item) = Self.claude(sub, thresholds, choice)
-            let unwrapped = try #require(header)
-            #expect(unwrapped.level == level)
-            #expect(unwrapped.level == item?.level)
-            #expect(item?.overLimit == overLimit)
-            #expect(unwrapped.value == item?.value)
-            #expect(unwrapped.accessibilityValue == unwrapped.value)
-        }
-    }
-
-    /// The header keeps the tag and "--" of spec 027 FR-008, and nothing
-    /// before the first values or when not signed in.
-    @Test func claudeHeaderKeepsTagAndPlaceholders() throws {
-        let (tagged, _) = Self.claude(F.sub(seven: 30, five: 58), [80, 90], .claude(.fiveHour))
-        #expect(tagged?.tag == "5h")
-        #expect(tagged?.value == "58%")
-        let headline = HeadlineWindow.claude(accountId: "sub", status: nil, choice: nil, now: F.now)
-        #expect(HeadlineWindow.claudeHeader(headline, entry: nil, thresholds: [], direction: .used, now: F.now) == nil)
-        #expect(HeadlineWindow.claudeHeader(headline, entry: SubscriptionEntry(status: nil, state: .notSignedIn),
-                                            thresholds: [], direction: .used, now: F.now) == nil)
-        // An absent chosen window falls back to a full 7-day window (spec 040 FR-010).
-        let noFive = SubscriptionEntry(status: SubscriptionStatus(windows: [.sevenDay(100, resetsAt: F.window.end)], fetchedAt: F.now),
-                                       state: .ok)
-        let (fallback, item) = Self.claude(noFive, [80, 90], .claude(.fiveHour))
-        #expect(fallback?.value == "100%")
-        #expect(fallback?.tag == nil)
-        #expect(fallback?.level == .critical)
-        #expect(item?.level == .critical)
-        // No plan window: no header value.
-        let none = SubscriptionEntry(status: SubscriptionStatus(windows: [.model("Fable", 15, resetsAt: F.window.end)], fetchedAt: F.now),
-                                     state: .ok)
-        #expect(Self.claude(none, [80, 90], nil).0 == nil)
-    }
-
-    @Test func codexHeaderMatchesTheBarEntry() throws {
-        let cases: [(CodexLimitsEntry, [Int], HeadlineChoice?, BarLevel, Bool)] = [
-            (F.codex(five: 10, weekly: 60), [50, 55], nil, .critical, false),
-            (F.codex(five: 10, weekly: 52), [50, 55], nil, .warning, false),
-            // Any reached limit, whichever window is the headline.
-            (F.codex(five: 90, weekly: 40, fiveReached: true), [80, 90], nil, .critical, true),
-            (F.codex(five: 30, weekly: 85), [80, 90], .codexWindow("5-hour"), .warning, false),
-        ]
-        for (entry, thresholds, choice, level, overLimit) in cases {
-            let (header, item) = Self.codex(entry, thresholds, choice)
-            let unwrapped = try #require(header)
-            #expect(unwrapped.level == level)
-            #expect(unwrapped.level == item?.level)
-            #expect(item?.overLimit == overLimit)
-            #expect(unwrapped.value == item?.value)
-        }
-        #expect(HeadlineWindow.codexHeader(nil, entry: F.codex(weekly: 40), thresholds: [], direction: .used, now: F.now) == nil)
-    }
-}
-
 /// Spec 046 FR-004, FR-006, FR-008: the section headers built the way the
 /// dropdown builds them (`SubscriptionSection` and `CodexPlanSection` in
 /// DropdownView.swift: the presentation and its header at the presentation
@@ -500,6 +391,78 @@ import Testing
                              tag: "5h", percent: "30%", level: .normal, countdown: false)
     }
 
+    /// Spec 030 FR-005 with spec 046 FR-004: a threshold level on the default window,
+    /// a real limit without thresholds, and a chosen window that is kept or
+    /// overridden give the header the tag and level of the bar entry.
+    @Test func thresholdLevelsAndChosenWindowsMatchTheBar() {
+        let claudeCases: [(SubscriptionEntry, [Int], HeadlineChoice?, String?, String, BarLevel, Bool)] = [
+            (F.sub(seven: 91), [80, 90], nil, nil, "91%", .critical, false),
+            (F.sub(seven: 85), [80, 90], nil, nil, "85%", .warning, false),
+            (F.sub(seven: 100), [], nil, nil, "100%", .critical, true),
+            // The full 7-day window overrides the chosen 5-hour window.
+            (F.sub(seven: 100, five: 40), [80, 90], .claude(.fiveHour), "7d", "100%", .critical, true),
+            (F.sub(seven: 30, five: 85), [80, 90], .claude(.fiveHour), "5h", "85%", .warning, false),
+        ]
+        for (sub, thresholds, choice, tag, percent, level, overLimit) in claudeCases {
+            let config = Self.config(thresholds, countdown: false, claude: choice)
+            let snapshot = Self.snapshot(sub: sub)
+            let item = Self.bar(snapshot, config, now: Self.shownAt, id: "sub")
+            Self.expectAgreement(Self.claudeHeader(snapshot, config, now: Self.shownAt), item,
+                                 tag: tag, percent: percent, level: level, countdown: false)
+            #expect(item?.overLimit == overLimit)
+        }
+        let codexCases: [(CodexLimitsEntry, [Int], HeadlineChoice?, String?, String, BarLevel, Bool)] = [
+            (F.codex(five: 10, weekly: 60), [50, 55], nil, nil, "60%", .critical, false),
+            // The weekly window at a warning overrides the calm chosen 5-hour window.
+            (F.codex(five: 30, weekly: 85), [80, 90], .codexWindow("5-hour"), "wk", "85%", .warning, false),
+        ]
+        for (entry, thresholds, choice, tag, percent, level, overLimit) in codexCases {
+            let config = Self.config(thresholds, countdown: false, codex: choice)
+            let snapshot = Self.snapshot(codex: entry)
+            let item = Self.bar(snapshot, config, now: Self.shownAt, id: "codex")
+            Self.expectAgreement(Self.codexHeader(snapshot, config, now: Self.shownAt), item,
+                                 tag: tag, percent: percent, level: level, countdown: false)
+            #expect(item?.overLimit == overLimit)
+        }
+    }
+
+    /// Spec 040 FR-009, FR-010: without a 7-day window the 5-hour window is
+    /// the default, and a chosen window the values lack falls back to the
+    /// default; both show without a tag.
+    @Test func defaultWindowFallbacksMatchTheBar() {
+        let fiveOnly = SubscriptionEntry(status: SubscriptionStatus(windows: [.fiveHour(58, resetsAt: F.now.addingTimeInterval(2.5 * 3600))],
+                                                                    fetchedAt: F.now), state: .ok)
+        let config = Self.config([80, 90], countdown: false)
+        Self.expectAgreement(Self.claudeHeader(Self.snapshot(sub: fiveOnly), config, now: Self.shownAt),
+                             Self.bar(Self.snapshot(sub: fiveOnly), config, now: Self.shownAt, id: "sub"),
+                             tag: nil, percent: "58%", level: .normal, countdown: false)
+        let noFive = SubscriptionEntry(status: SubscriptionStatus(windows: [.sevenDay(100, resetsAt: F.window.end)], fetchedAt: F.now),
+                                       state: .ok)
+        let chosen = Self.config([80, 90], countdown: false, claude: .claude(.fiveHour))
+        Self.expectAgreement(Self.claudeHeader(Self.snapshot(sub: noFive), chosen, now: Self.shownAt),
+                             Self.bar(Self.snapshot(sub: noFive), chosen, now: Self.shownAt, id: "sub"),
+                             tag: nil, percent: "100%", level: .critical, countdown: false)
+    }
+
+    /// Spec 027 FR-008, spec 040 FR-009: no header before the first values,
+    /// for an account that is not signed in, for an entry without a status
+    /// and for a Claude status without a plan window; none for a Codex plan
+    /// without an effective window.
+    @Test func noValuesGiveNoHeader() {
+        let config = Self.config([80, 90], countdown: true)
+        let onlyModel = SubscriptionEntry(status: SubscriptionStatus(windows: [.model("Fable", 15, resetsAt: F.window.end)], fetchedAt: F.now),
+                                          state: .ok)
+        let subs: [SubscriptionEntry?] = [nil, F.sub(seven: 40, state: .notSignedIn),
+                                          SubscriptionEntry(status: nil, state: .stale(lastGoodAt: nil, error: "x")), onlyModel]
+        for sub in subs {
+            #expect(Self.claudeHeader(Self.snapshot(sub: sub), config, now: Self.shownAt) == nil)
+        }
+        let plans: [CodexLimitsEntry?] = [nil, CodexLimitsEntry(observation: nil, state: .unavailable(reason: "offline"))]
+        for codex in plans {
+            #expect(Self.codexHeader(Self.snapshot(codex: codex), config, now: Self.shownAt) == nil)
+        }
+    }
+
     /// FR-008: a reset between the snapshot time and the presentation time
     /// ends the override in the header and the bar together, without a new
     /// snapshot.
@@ -602,7 +565,6 @@ import Testing
         #expect(none.percent == nil)
         #expect(none.tag == nil)
         #expect(none.pace == nil)
-        #expect(none.header == nil)
     }
 
     /// FR-010: a chosen window applies only while present; otherwise the

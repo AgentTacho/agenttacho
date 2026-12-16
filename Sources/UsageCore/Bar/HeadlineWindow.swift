@@ -49,7 +49,8 @@ public struct ResolvedHeadline: Equatable, Sendable {
 public struct HeadlineHeader: Equatable, Sendable {
     /// Nil for the default window.
     public let tag: String?
-    /// "58%", or "--" without values.
+    /// The percent in the display direction, "58%" (spec 030 FR-009); a
+    /// window without values has no header.
     public let value: String
     /// The same level as the account's bar entry (spec 046 FR-004).
     public let level: BarLevel
@@ -66,16 +67,6 @@ public struct HeadlineHeader: Equatable, Sendable {
     /// The color of the bold value (spec 030 FR-005).
     public var percentTone: PercentTone {
         PercentTone(level)
-    }
-}
-
-extension ResolvedHeadline {
-    /// The header of a resolved headline: the tag with the percent or "--";
-    /// the default window shows only a percent and nothing without one, as
-    /// before spec 027 (FR-008, SC-003).
-    public var header: HeadlineHeader? {
-        if let tag { return HeadlineHeader(tag: tag, value: PercentFormatter.text(percent)) }
-        return percent.map { HeadlineHeader(tag: nil, value: PercentFormatter.text($0)) }
     }
 }
 
@@ -234,31 +225,6 @@ public enum HeadlineWindow {
         if !window.isModelLimit { return "\(window.name) window" }
         if window.isPrimaryModelLimit, let model = window.modelName { return "\(model) weekly limit" }
         return "\(window.name) limit"
-    }
-
-    /// The Claude section header (FR-008): nothing before the first values
-    /// (`state` nil) and for an account that is not signed in, like the bar
-    /// entry; otherwise the headline's header.
-    public static func header(_ headline: ResolvedHeadline, state: SubscriptionState?) -> HeadlineHeader? {
-        switch state {
-        case nil, .notSignedIn?: return nil
-        default: return headline.header
-        }
-    }
-
-    /// The Claude section header with the shown window's level (spec 046 FR-004).
-    public static func claudeHeader(_ headline: ResolvedHeadline, entry: SubscriptionEntry?, thresholds: [Int],
-                                    direction: DisplayDirection, now: Date) -> HeadlineHeader? {
-        claudePresentation(accountId: "", entry: entry, choice: headline.claudeWindow.map { .claude($0) },
-                           thresholds: thresholds, now: now)?.header(direction: direction)
-    }
-
-    /// The Codex section header with the shown window's level (spec 046 FR-004).
-    public static func codexHeader(_ headline: ResolvedHeadline?, entry: CodexLimitsEntry, thresholds: [Int],
-                                   direction: DisplayDirection, now: Date) -> HeadlineHeader? {
-        guard let headline else { return nil }
-        return codexPresentation(accountId: "", entry: entry, choice: headline.codexName.map { .codexWindow($0) },
-                                 thresholds: thresholds, now: now)?.header(direction: direction)
     }
 
     /// A Codex plan: the last effective window with the chosen name, else
