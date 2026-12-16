@@ -45,25 +45,28 @@ import Testing
         #expect(observation.windows[0].usedPercent == 10)
     }
 
-    /// FR-012: the bar shows the longest window, rounded and uncapped.
+    /// FR-012: the bar shows the longest window, rounded and uncapped. The
+    /// bar draws the presentation's percent (spec 046 FR-004), which is the
+    /// headline's while no other window outranks it.
     @Test func barPercentIsTheLongestWindow() {
+        func headline(_ entry: CodexLimitsEntry) -> ResolvedHeadline? {
+            HeadlineWindow.codex(accountId: "a", entry: entry, choice: nil, now: Self.now)
+        }
+        func presentation(_ entry: CodexLimitsEntry) -> SubscriptionHeadline? {
+            HeadlineWindow.codexPresentation(accountId: "a", entry: entry, choice: nil, thresholds: [], now: Self.now)
+        }
         let entry = CodexLimitsEntry(observation: Self.observation([Self.window(300, 77), Self.window(10080, 20.4)]), state: .live)
-        #expect(HeadlineWindow.codex(accountId: "a", entry: entry, choice: nil, now: Self.now)?.percent == 20)
+        #expect(headline(entry)?.codexName == "weekly")
+        #expect(presentation(entry)?.shown == headline(entry))
+        #expect(presentation(entry)?.percent == 20)
         let over = CodexLimitsEntry(observation: Self.observation([Self.window(43200, 130.0)]), state: .live)
-        #expect(HeadlineWindow.codex(accountId: "a", entry: over, choice: nil, now: Self.now)?.percent == 130)
+        #expect(headline(over)?.codexName == "30-day")
+        #expect(presentation(over)?.shown == headline(over))
+        #expect(presentation(over)?.percent == 130)
         let none = CodexLimitsEntry(observation: nil, state: .unavailable(reason: "offline"))
-        #expect(HeadlineWindow.codex(accountId: "a", entry: none, choice: nil, now: Self.now) == nil)
+        #expect(headline(none) == nil)
+        #expect(presentation(none) == nil)
         #expect(none.windows(now: Self.now).isEmpty)
-    }
-
-    @Test func anyLimitReachedFollowsEffectiveWindows() {
-        let entry = CodexLimitsEntry(observation: Self.observation([
-            Self.window(300, 100, resetsIn: 600, reached: true), Self.window(10080, 40, resetsIn: 86400),
-        ]), state: .live)
-        #expect(entry.anyLimitReached(now: Self.now))
-        #expect(!entry.anyLimitReached(now: Self.now.addingTimeInterval(601)))
-        let calm = CodexLimitsEntry(observation: Self.observation([Self.window(300, 50)]), state: .live)
-        #expect(!calm.anyLimitReached(now: Self.now))
     }
 
     /// research R2: at least 100% is reached; a reached flag from the source

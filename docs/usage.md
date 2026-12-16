@@ -1,6 +1,6 @@
 # Reading the bar
 
-Each entry in the bar is an icon and a percentage. Click it for the details. This page explains the markers, the colors, the alerts and how to arrange what you see.
+Each entry in the bar shows an icon and a percentage or reset countdown. Click it for the details. This page explains the markers, the colors, the alerts and how to arrange what you see.
 
 ## Details on click
 
@@ -10,11 +10,17 @@ When the dropdown is taller than the screen allows, only the sections scroll. Th
 
 ## Which window the bar shows
 
-A Claude subscription shows its 7-day window in the bar, a Codex plan its longest window. To watch another one, click its row in the dropdown: a model limit such as Fable, or another plan window. A `●` marks the row the bar follows (dimmed while it is the default window), and the bar and the section header put a short tag before the value, for example `✳ Fable 50%` (`5h` for a 5-hour window, `wk` for a weekly plan window, the model name for a model limit, the window's name for any other window). The color and the `↗` and `↑` markers follow that window; a full default window still shows red. Without a 7-day window, the default is the longest plan window Anthropic reports. Click the default row to go back. Each account keeps its choice across restarts. When the provider stops reporting a chosen model limit or plan window, the bar shows the default window until it comes back. Notifications still check every plan window.
+When all windows are below their warning threshold, Claude shows its 7-day window by default, or its longest reported plan window if the 7-day window is absent. Codex defaults to its longest plan window. To prefer a different window, click its row in the dropdown. The `●` marks the preference, with a dimmer dot on the default row. Click the default row to restore the default. If a provider stops reporting your selection, the app uses the default until it comes back.
+
+When any window needs attention, the bar and dropdown header show that window and its tag, for example `✳ 5h 95%` or `✳ Fable 85%`. A real limit ranks first, then critical, then warning. Within a level, higher usage wins, with ties favoring your preferred window. If several windows are at their limit, the latest known future reset wins. The header explains the switch, and the dot stays on your preferred row. You can still change your preference during a switch.
+
+## Reset countdown
+
+At a real limit, the menu bar shows the time left until a known reset, for example `✳ 5h ↻2h 14m`. A model tag such as `Fable` identifies a model-specific limit. The countdown updates until the reset, and the dropdown still shows percentages and each row's reset time. Clear **Show time until reset at a limit** in Settings > Menu Bar to keep showing percentages.
 
 ## Alerts, colors and markers
 
-A notification fires when usage crosses your thresholds (80% and 100% by default). The same two values set the colors: a value turns orange at the first one and red at the second. A real limit is always red. That means a window or budget at 100% or more, a reached Codex limit, or a full default Claude window (the 7-day window while Anthropic reports one). With thresholds at 80% and 90%, a value turns red at 90%, the moment the second notification arrives. The menu bar uses these colors, and so do the section headers and every row's and budget's percent in the dropdown. The bar under a row in the dropdown turns red only at the second threshold, because orange there already means the row will run out before it resets at your current pace. In the Menu Bar tab of Settings you can show levels as a pill instead, add the `⚠` and `‼` symbols, or turn the colors off.
+A notification fires when usage crosses your thresholds (80% and 100% by default). The same two values set the colors: a value turns orange at the first one and red at the second. A real limit is always red. That means a window or budget at 100% or more or a reached Codex limit. With thresholds at 80% and 90%, a value turns red at 90%, the moment the second notification arrives. The menu bar uses these colors, and so do the section headers and every row's and budget's percent in the dropdown. The bar under a row in the dropdown turns red only at the second threshold, because orange there already means the row will run out before it resets at your current pace. In the Menu Bar tab of Settings you can show levels as a pill instead, add the `⚠` and `‼` symbols, or turn the colors off.
 
 The markers:
 

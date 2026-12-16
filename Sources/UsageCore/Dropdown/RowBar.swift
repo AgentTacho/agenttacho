@@ -66,9 +66,8 @@ public struct RowBar: Equatable, Sendable {
 
     /// The bar of a window row with the unrounded `usedPercent`, whether a
     /// Codex limit is reached, the account's `thresholds` and its pace
-    /// reading. The level uses the rounded percent, the one the row shows,
-    /// and only the row's own reached limit (spec 030 FR-003, FR-005); the
-    /// cross-window rules belong to the bar entry and the section header.
+    /// reading. The level uses the same thresholds and real-limit rule as
+    /// the menu bar and section header (spec 046 FR-002, FR-004).
     /// Red when critical (FR-006), otherwise orange with a note when the
     /// reading calls for attention, otherwise neutral. The fill and the
     /// tick follow `direction` (FR-010); the level never does (FR-014). A
@@ -76,9 +75,9 @@ public struct RowBar: Equatable, Sendable {
     /// unless the limit is reached (FR-003).
     public static func make(usedPercent: Double, limitReached: Bool, thresholds: [Int], direction: DisplayDirection,
                             reading: PaceReading?) -> RowBar {
-        let rounded = usedPercent.isFinite ? PercentFormatter.rounded(usedPercent) : nil
+        let decision = LevelThresholds(thresholds).decide(utilization: usedPercent, limitReached: limitReached)
         return RowBar(fill: DirectedPercent.fill(usedPercent: usedPercent, direction: direction),
-                      level: LevelThresholds(thresholds).level(usedPercent: rounded, atRealLimit: limitReached),
+                      level: decision.level,
                       direction: direction, reading: reading)
     }
 

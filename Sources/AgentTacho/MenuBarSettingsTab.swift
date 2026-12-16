@@ -14,6 +14,14 @@ struct MenuBarSettingsTab: View {
     let model: AppModel
     /// The selected row's id; ids are stable, so a moved row stays selected.
     @State private var selection: String?
+    @State private var previewTick: Date?
+
+    /// The preview's presentation time and its next countdown tick, which
+    /// together restart the preview's wait (spec 046 FR-008).
+    private struct PreviewSchedule: Equatable {
+        let now: Date
+        let next: Date?
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -57,14 +65,16 @@ struct MenuBarSettingsTab: View {
     /// the draft's order and visibility and the latest values (FR-013), in
     /// the draft's direction (spec 030 FR-009, FR-011).
     private var preview: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let now = max(previewTick ?? .distantPast, model.subscriptionPresentationTime ?? .distantPast)
+        let items = BarLayout.segments(snapshot: model.snapshot, configuration: draft, now: now)
+        let nextUpdate = BarLayout.nextCountdownUpdate(items: items, now: now)
+        return VStack(alignment: .leading, spacing: 4) {
             Text("Preview")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             HStack {
                 Spacer(minLength: 0)
-                BarLabelView(items: BarLayout.segments(snapshot: model.snapshot, configuration: draft),
-                             display: draft.levelDisplay, preview: true)
+                BarLabelView(items: items, display: draft.levelDisplay, preview: true)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
@@ -73,6 +83,24 @@ struct MenuBarSettingsTab: View {
         }
         // The top of the menubar-settings strip (spec 031 FR-011a).
         .shotContainer("agenttacho.menubarPreview")
+        // Spec 046 FR-008, FR-009: the draft can show an active countdown
+        // even while the live setting is off.
+        .onAppear { previewTick = .now }
+        // A clock change redraws at the new wall clock (spec 046 FR-008).
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange)) { _ in previewTick = .now }
+        // Every redraw presents at the wall clock and counts the next tick
+        // from there; the presentation time in the id restarts the wait
+        // even when a redraw just before a tick keeps the same tick.
+        .task(id: PreviewSchedule(now: now, next: nextUpdate)) {
+            guard let nextUpdate else { return }
+            do {
+                try await Task.sleep(for: .seconds(BarLayout.countdownDelay(until: nextUpdate, now: .now)))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            previewTick = .now
+        }
     }
 
     // MARK: Level settings
@@ -91,6 +119,8 @@ struct MenuBarSettingsTab: View {
             .fixedSize()
             // FR-004: the glyphs, alone or together with color (drawn per FR-010).
             Toggle("Mark levels with ⚠ / ‼", isOn: $draft.showLevelSymbols)
+                .toggleStyle(.checkbox)
+            Toggle("Show time until reset at a limit", isOn: $draft.showResetCountdown)
                 .toggleStyle(.checkbox)
         }
     }

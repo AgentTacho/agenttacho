@@ -1,8 +1,13 @@
 import Foundation
 
-/// The window in effect for one subscription account at one snapshot (spec
-/// 027 Key Entities "Resolved headline"): it decides the section header's
-/// bold percent and the bar entry's value, level and markers (FR-007).
+/// One window of a subscription account resolved at one snapshot (spec 027
+/// Key Entities "Resolved headline"): the preferred or the shown window of
+/// a `SubscriptionHeadline`. The shown window gives the bar entry its pace
+/// and burn markers (spec 011 FR-012, spec 017 FR-008) and its window name.
+/// The level the bar and the section header draw is
+/// `SubscriptionHeadline.level`, the level that won the Attention ranking
+/// of all windows, and the percent is `SubscriptionHeadline.percent` (spec
+/// 046 FR-002, FR-004).
 public struct ResolvedHeadline: Equatable, Sendable {
     /// The Claude window, set for a Claude subscription.
     public let claudeWindow: ClaudeWindow?
@@ -11,12 +16,11 @@ public struct ResolvedHeadline: Equatable, Sendable {
     /// True for the default window: the Claude default of spec 040 FR-009
     /// or the longest effective Codex window (FR-005).
     public let isDefault: Bool
-    /// The rounded percent at the snapshot time; nil without values (no
-    /// status, or no Claude plan window, spec 040 FR-009), which shows "--"
-    /// (FR-007).
-    public let percent: Int?
-    /// The window's pace, for the `↗` marker (spec 011 FR-012); nil without
-    /// a percent.
+    /// The window's pace, for the `↗` marker (spec 011 FR-012); nil when
+    /// the window has none, and always for a window resolved without
+    /// values (no status, or no Claude plan window, spec 040 FR-009). Such
+    /// a window can be a `SubscriptionHeadline`'s preferred window but
+    /// never its shown window.
     public let pace: Pace?
     /// The window's burn key, for the `↑` marker (spec 017 FR-008).
     public let burnKey: BurnWindowKey
@@ -29,12 +33,11 @@ public struct ResolvedHeadline: Equatable, Sendable {
     /// weekly limit", "weekly window", FR-009).
     public let accessibilityName: String
 
-    public init(claudeWindow: ClaudeWindow?, codexName: String?, isDefault: Bool, percent: Int?, pace: Pace?,
+    public init(claudeWindow: ClaudeWindow?, codexName: String?, isDefault: Bool, pace: Pace?,
                 burnKey: BurnWindowKey, tag: String?, rowName: String, accessibilityName: String) {
         self.claudeWindow = claudeWindow
         self.codexName = codexName
         self.isDefault = isDefault
-        self.percent = percent
         self.pace = pace
         self.burnKey = burnKey
         self.tag = tag
@@ -47,12 +50,15 @@ public struct ResolvedHeadline: Equatable, Sendable {
 /// the tag in the secondary color and regular weight, then the bold value
 /// in its level color (spec 030 FR-005).
 public struct HeadlineHeader: Equatable, Sendable {
-    /// Nil for the default window.
+    /// The shown window's tag (spec 027 FR-008): nil for the default
+    /// window, except during an override or a countdown, where the default
+    /// window shows its tag too (spec 046 FR-004, see
+    /// `SubscriptionHeadline.tag(showingCountdown:)`).
     public let tag: String?
-    /// "58%", or "--" without values.
+    /// The percent in the display direction, "58%" (spec 030 FR-009). An
+    /// account without values has no `SubscriptionHeadline`, so no header.
     public let value: String
-    /// The same level as the account's bar entry, cross-window rules
-    /// included (spec 030 FR-005).
+    /// The same level as the account's bar entry (spec 046 FR-004).
     public let level: BarLevel
     /// The value in words for VoiceOver.
     public let accessibilityValue: String
@@ -70,42 +76,157 @@ public struct HeadlineHeader: Equatable, Sendable {
     }
 }
 
-extension ResolvedHeadline {
-    /// The header of a resolved headline: the tag with the percent or "--";
-    /// the default window shows only a percent and nothing without one, as
-    /// before spec 027 (FR-008, SC-003).
-    public var header: HeadlineHeader? {
-        if let tag { return HeadlineHeader(tag: tag, value: PercentFormatter.text(percent)) }
-        return percent.map { HeadlineHeader(tag: nil, value: PercentFormatter.text($0)) }
+/// The preferred and shown windows can differ while a threshold is active
+/// (spec 046 FR-001 to FR-005). The bar and dropdown share this resolution.
+public struct SubscriptionHeadline: Equatable, Sendable {
+    public let preferred: ResolvedHeadline
+    public let shown: ResolvedHeadline
+    /// The shown window's rounded percent at the snapshot time, which the
+    /// bar entry and the section header draw (spec 046 FR-004). Never
+    /// missing: the shown window is always one of the account's windows,
+    /// which carry values.
+    public let percent: Int
+    public let level: LevelDecision
+    public let isOverride: Bool
+    public let shownCodexIndex: Int?
+    let resetsAt: Date?
+    let windowTag: String?
+
+    /// The shown window's tag, including a temporarily shown default window.
+    func tag(showingCountdown: Bool) -> String? {
+        isOverride || showingCountdown ? windowTag : shown.tag
+    }
+
+    /// The bar countdown when the shown window has a real limit and a future
+    /// reset (spec 046 FR-006). The header uses its tag and keeps percentages.
+    func countdown(enabled: Bool, now: Date) -> ResetCountdown? {
+        guard enabled, level.overLimit, let resetsAt else { return nil }
+        return ResetCountdown(resetsAt: resetsAt, now: now)
+    }
+
+    /// Spec 046 FR-005: explains why the bar can differ from the preferred row.
+    public var overrideNote: String? {
+        isOverride ? "Showing \(shown.rowName) due to usage" : nil
+    }
+
+    public func header(direction: DisplayDirection, showResetCountdown: Bool = false, now: Date? = nil) -> HeadlineHeader {
+        let directed = DirectedPercent(usedPercent: percent, direction: direction)
+        let hasCountdown = now.flatMap { countdown(enabled: showResetCountdown, now: $0) } != nil
+        return HeadlineHeader(tag: tag(showingCountdown: hasCountdown), value: directed.text, level: level.level,
+                              accessibilityValue: directed.accessibilityText(.window))
     }
 }
 
-/// Resolves the headline window of a Claude or Codex subscription from the
-/// stored choice and the latest values, at drawing time (spec 027 FR-005,
-/// FR-006, FR-008, research R3, R5). The bar entry and the section header
-/// both use it, so they never disagree (FR-013).
+/// Resolves subscription windows at presentation time (spec 046 FR-001 to FR-004).
 public enum HeadlineWindow {
+    private struct Attention {
+        let used: Double
+        let resetsAt: Date?
+        let level: LevelDecision
+
+        private var rank: Int {
+            if level.overLimit { return 3 }
+            switch level.level {
+            case .critical: return 2
+            case .warning: return 1
+            case .normal: return 0
+            }
+        }
+
+        func outranks(_ other: Self, now: Date) -> Bool {
+            if rank != other.rank { return rank > other.rank }
+            if level.overLimit {
+                let left = resetsAt ?? now
+                let right = other.resetsAt ?? now
+                if left != right { return left > right }
+            }
+            return used > other.used
+        }
+    }
+
+    /// Spec 046 FR-001 to FR-003. Keep the first equally severe row, then
+    /// prefer the selected or default row if it also ties with the winner.
+    private static func shownIndex(_ candidates: [Attention], preferred: Int?, now: Date) -> Int? {
+        var winner: Int?
+        for index in candidates.indices where candidates[index].level.level != .normal {
+            if let current = winner, !candidates[index].outranks(candidates[current], now: now) { continue }
+            winner = index
+        }
+        guard let winner, let preferred else { return winner ?? preferred }
+        return candidates[winner].outranks(candidates[preferred], now: now) ? winner : preferred
+    }
+
+    /// Spec 046 FR-001 to FR-005: ranks plan and model windows together.
+    public static func claudePresentation(accountId: String, entry: SubscriptionEntry?, choice: HeadlineChoice?,
+                                          thresholds: [Int], now: Date) -> SubscriptionHeadline? {
+        guard let entry, entry.state != .notSignedIn, let status = entry.status else { return nil }
+        let windows = status.effective(now: now).windows
+        let preferred = claude(accountId: accountId, status: status, choice: choice, now: now)
+        let preferredIndex = windows.firstIndex { $0.identity == preferred.claudeWindow }
+        let thresholds = LevelThresholds(thresholds)
+        let candidates = windows.map {
+            Attention(used: $0.utilizationPercent, resetsAt: $0.resetsAt,
+                      level: thresholds.decide(utilization: $0.utilizationPercent, limitReached: false))
+        }
+        guard let index = shownIndex(candidates, preferred: preferredIndex, now: now) else { return nil }
+        let window = windows[index]
+        let shown = resolveClaude(window, fallback: status.defaultWindow, status: status, accountId: accountId, now: now)
+        return SubscriptionHeadline(preferred: preferred, shown: shown,
+                                    percent: PercentFormatter.rounded(window.utilizationPercent), level: candidates[index].level,
+                                    isOverride: index != preferredIndex, shownCodexIndex: nil,
+                                    resetsAt: window.resetsAt, windowTag: tag(claude: window))
+    }
+
+    /// Spec 046 FR-001 to FR-005: retain the winning row even when Codex has
+    /// reported more than one window with the same name. The preferred row
+    /// and the default window come from `codex` and `barWindow(now:)`, like
+    /// `claude` for a Claude plan, so the rule exists once.
+    public static func codexPresentation(accountId: String, entry: CodexLimitsEntry, choice: HeadlineChoice?,
+                                         thresholds: [Int], now: Date) -> SubscriptionHeadline? {
+        let windows = entry.windows(now: now)
+        guard let preferred = codex(accountId: accountId, entry: entry, choice: choice, now: now),
+              let preferredIndex = codexHeadlineIndex(preferred, windows: windows),
+              let fallback = entry.barWindow(now: now) else { return nil }
+        let thresholds = LevelThresholds(thresholds)
+        let candidates = windows.map {
+            Attention(used: $0.usedPercent, resetsAt: $0.resetsAt,
+                      level: thresholds.decide(utilization: $0.usedPercent, limitReached: $0.limitReached))
+        }
+        guard let index = shownIndex(candidates, preferred: preferredIndex, now: now) else { return nil }
+        let shown = resolveCodex(windows[index], fallback: fallback, entry: entry, accountId: accountId, now: now)
+        return SubscriptionHeadline(preferred: preferred, shown: shown,
+                                    percent: PercentFormatter.rounded(windows[index].usedPercent), level: candidates[index].level,
+                                    isOverride: index != preferredIndex, shownCodexIndex: index,
+                                    resetsAt: windows[index].resetsAt, windowTag: tag(codexName: windows[index].name))
+    }
     /// A Claude subscription. `status` is the fetched status (the entry's,
-    /// not yet effective); percents are taken at `now` (spec 010 FR-016),
-    /// paces at the fetch time. A chosen window applies only while the
+    /// not yet effective); `now` picks the effective window (spec 010
+    /// FR-016) whose pace is taken at the fetch time. The percent the bar
+    /// and header show comes from `claudePresentation` (spec 046 FR-004).
+    /// A chosen window applies only while the
     /// status contains a window with that identity; otherwise the default
     /// window does and the stored choice stays as it is (spec 040 FR-009,
     /// FR-010). Without a status or without a plan window there is no
-    /// headline: percent nil and no tag, under the `sevenDay` identity.
+    /// headline: no pace and no tag, under the `sevenDay` identity.
     public static func claude(accountId: String, status: SubscriptionStatus?, choice: HeadlineChoice?, now: Date) -> ResolvedHeadline {
         let effective = status?.effective(now: now)
         let fallback = status?.defaultWindow
         var chosen = fallback
         if let id = choice?.claudeWindow, let window = status?.window(id) { chosen = window }
         guard let status, let window = chosen else {
-            return ResolvedHeadline(claudeWindow: .sevenDay, codexName: nil, isDefault: true, percent: nil, pace: nil,
+            return ResolvedHeadline(claudeWindow: .sevenDay, codexName: nil, isDefault: true, pace: nil,
                                     burnKey: .claude(accountId, .sevenDay), tag: nil, rowName: ClaudeLimits.sevenDayName,
                                     accessibilityName: "\(ClaudeLimits.sevenDayName) window")
         }
+        return resolveClaude(effective?.window(window.identity) ?? window, fallback: fallback, status: status,
+                             accountId: accountId, now: now)
+    }
+
+    private static func resolveClaude(_ window: ClaudeLimit, fallback: ClaudeLimit?, status: SubscriptionStatus,
+                                      accountId: String, now: Date) -> ResolvedHeadline {
         let isDefault = window.identity == fallback?.identity
-        let percent = effective?.window(window.identity).map { PercentFormatter.rounded($0.utilizationPercent) }
-        return ResolvedHeadline(claudeWindow: window.identity, codexName: nil, isDefault: isDefault, percent: percent,
-                                pace: percent != nil ? status.pace(of: window, now: now) : nil,
+        return ResolvedHeadline(claudeWindow: window.identity, codexName: nil, isDefault: isDefault,
+                                pace: status.pace(of: window, now: now),
                                 burnKey: .claude(accountId, window.identity), tag: isDefault ? nil : tag(claude: window),
                                 rowName: window.name, accessibilityName: accessibilityName(window))
     }
@@ -119,66 +240,28 @@ public enum HeadlineWindow {
         return "\(window.name) limit"
     }
 
-    /// The Claude section header (FR-008): nothing before the first values
-    /// (`state` nil) and for an account that is not signed in, like the bar
-    /// entry; otherwise the headline's header.
-    public static func header(_ headline: ResolvedHeadline, state: SubscriptionState?) -> HeadlineHeader? {
-        switch state {
-        case nil, .notSignedIn?: return nil
-        default: return headline.header
-        }
-    }
-
-    /// The Claude section header with its level (spec 030 FR-005):
-    /// `header(_:state:)` with the level of the bar entry, decided
-    /// by the same `BarLayout.subscriptionLevel`, so the header and the bar
-    /// cannot disagree (the default window at or above 100% included, spec
-    /// 040 FR-011), and its
-    /// value in `direction` (FR-009). `now` is the snapshot time the
-    /// headline was resolved at.
-    public static func claudeHeader(_ headline: ResolvedHeadline, entry: SubscriptionEntry?, thresholds: [Int],
-                                    direction: DisplayDirection, now: Date) -> HeadlineHeader? {
-        guard let header = header(headline, state: entry?.state) else { return nil }
-        let decision = BarLayout.subscriptionLevel(percent: headline.percent, status: entry?.status, thresholds: thresholds, now: now)
-        return directed(header, percent: headline.percent, decision: decision, direction: direction)
-    }
-
-    /// The Codex section header with its level (spec 030 FR-005): the
-    /// headline's header with the level of the bar entry, decided by the
-    /// same `BarLayout.codexLevel` (any reached limit included). Nil
-    /// without a headline or a percent.
-    public static func codexHeader(_ headline: ResolvedHeadline?, entry: CodexLimitsEntry, thresholds: [Int],
-                                   direction: DisplayDirection, now: Date) -> HeadlineHeader? {
-        guard let headline, let header = headline.header, let percent = headline.percent else { return nil }
-        let decision = BarLayout.codexLevel(percent: percent, entry: entry, thresholds: thresholds, now: now)
-        return directed(header, percent: percent, decision: decision, direction: direction)
-    }
-
-    /// The header with its level, its value in `direction` and the value in
-    /// words (spec 030 FR-009); "--" stays as it is.
-    private static func directed(_ header: HeadlineHeader, percent: Int?, decision: LevelDecision,
-                                 direction: DisplayDirection) -> HeadlineHeader {
-        let directed = percent.map { DirectedPercent(usedPercent: $0, direction: direction) }
-        return HeadlineHeader(tag: header.tag, value: directed?.text ?? header.value, level: decision.level,
-                              accessibilityValue: directed?.accessibilityText(.window))
-    }
-
     /// A Codex plan: the last effective window with the chosen name, else
     /// the longest effective window, which is also the default when the
     /// chosen name is its name (FR-005, FR-006). Two windows with one name
     /// resolve to the last, like `barWindow` and the burn inputs. Nil when
     /// the plan has no effective window.
     public static func codex(accountId: String, entry: CodexLimitsEntry, choice: HeadlineChoice?, now: Date) -> ResolvedHeadline? {
-        // One definition of the default window, shared with `choice(forCodex:)`.
+        // One definition of the default window, shared with `choice(forCodex:)`
+        // and `codexPresentation`.
         guard let longest = entry.barWindow(now: now) else { return nil }
         let windows = entry.windows(now: now)
         var window = longest
         if case .codexWindow(let name)? = choice, let chosen = windows.last(where: { $0.name == name }) {
             window = chosen
         }
-        let isDefault = window.name == longest.name
+        return resolveCodex(window, fallback: longest, entry: entry, accountId: accountId, now: now)
+    }
+
+    private static func resolveCodex(_ window: CodexLimitWindow, fallback: CodexLimitWindow, entry: CodexLimitsEntry,
+                                     accountId: String, now: Date) -> ResolvedHeadline {
+        let isDefault = window.name == fallback.name
         return ResolvedHeadline(claudeWindow: nil, codexName: window.name, isDefault: isDefault,
-                                percent: PercentFormatter.rounded(window.usedPercent), pace: entry.pace(of: window, now: now),
+                                pace: entry.pace(of: window, now: now),
                                 burnKey: .codex(accountId, window.name), tag: isDefault ? nil : tag(codexName: window.name),
                                 rowName: window.name, accessibilityName: "\(window.name) window")
     }

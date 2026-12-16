@@ -318,7 +318,7 @@ import Testing
             Account(id: "acc-max", displayName: "Claude Max", kind: .subscription(SubscriptionSettings())),
             Account(id: "acc-codex", displayName: "ChatGPT",
                     kind: .codexSubscription(CodexSubscriptionSettings(shownInBar: shownInBar, thresholds: thresholds))),
-        ])
+        ], showResetCountdown: false)
     }
 
     static func entry(five: Double = 70, weekly: Double = 20.4, fiveReached: Bool = false, fiveResetsIn: TimeInterval = 3600,
@@ -388,11 +388,12 @@ import Testing
         #expect(Self.item(Self.entry(weekly: 100))?.level == .critical)
     }
 
-    /// Any reached window uses the at-or-above-100% style, whatever the bar shows.
+    /// Spec 046 FR-002: a reached window contributes its own percent and level.
     @Test func reachedWindowIsCriticalAtAnyPercent() {
         let item = Self.item(Self.entry(five: 100, weekly: 40, fiveReached: true))
-        #expect(item?.value == "40%")
+        #expect(item?.value == "100%")
         #expect(item?.level == .critical)
+        #expect(item?.tag == "5h")
         // After the 5-hour reset the note is gone (FR-010).
         #expect(Self.item(Self.entry(five: 100, weekly: 40, fiveReached: true, fiveResetsIn: -1))?.level == .normal)
     }
@@ -464,7 +465,7 @@ import Testing
     static let now = window.start.addingTimeInterval(window.duration / 4)
 
     static func config(marker: Bool = true) -> Configuration {
-        var c = Configuration()
+        var c = Configuration(showResetCountdown: false)
         c.accounts = [
             Account(id: "sub", displayName: "Max", kind: .subscription(SubscriptionSettings(credentialDirectory: "~/.a", thresholds: [80]))),
             Account(id: "own", displayName: "Personal",
@@ -713,10 +714,9 @@ import Testing
         #expect(items.values.allSatisfy { !$0.runOutMarker && !$0.burnsFast })
     }
 
-    /// Research R8: without a bar percent (no plan window values, spec 040
-    /// FR-009) there is no marker, even when a model limit of the account
-    /// burns fast.
-    @Test func noBarPercentNoMarker() {
+    /// Spec 046 FR-001: a model at a threshold is visible without a plan
+    /// window. Existing marker visibility still applies at a level.
+    @Test func warningModelWithoutPlanWindow() {
         var limit = ClaudeLimit.model("Fable", 90, resetsAt: F.now.addingTimeInterval(2.5 * 3600))
         limit.length = ClaudeLimits.groupLength("five_hour")
         let status = SubscriptionStatus(windows: [limit], fetchedAt: F.now)
@@ -724,7 +724,8 @@ import Testing
         snapshot.subscriptions["sub"] = SubscriptionEntry(status: status, state: .ok)
         #expect(snapshot.burnRate(for: .claude("sub", .model("Fable")))?.burnsFast == true)
         let item = BarLayout.segments(snapshot: snapshot, configuration: F.config()).first { $0.id == "sub" }
-        #expect(item?.value == "--")
+        #expect(item?.value == "90%")
+        #expect(item?.tag == "Fable")
         #expect(item?.runOutMarker == false)
         #expect(item?.burnsFast == false)
     }
@@ -941,14 +942,14 @@ import Testing
     @Test func levelFollowsTheHeadline() {
         let item = Self.claude(F.sub(seven: 30, five: 85))
         #expect(item?.level == .warning)
-        #expect(Self.claude(F.sub(seven: 85, five: 30))?.level == .normal)
+        #expect(Self.claude(F.sub(seven: 85, five: 30))?.level == .warning)
     }
 
     /// US1 scenario 3a: a full 7-day window stays critical (clarification).
     @Test func fullSevenDayWindowStaysCritical() {
         let item = Self.claude(F.sub(seven: 100, five: 40))
-        #expect(item?.value == "40%")
-        #expect(item?.tag == "5h")
+        #expect(item?.value == "100%")
+        #expect(item?.tag == "7d")
         #expect(item?.level == .critical)
         #expect(Self.claude(F.sub(seven: 30, five: 100))?.level == .critical)
     }
@@ -1035,13 +1036,12 @@ import Testing
         #expect(marked?.runOutMarker == true)
     }
 
-    /// US2 scenario 1, negatives: a weekly window at the warning threshold
-    /// does not color a 5-hour headline, and the fast burn follows the
-    /// headline's burn key.
+    /// Spec 046 FR-004: the weekly warning has its own tag. Below warning
+    /// the fast burn follows the preferred window's burn key.
     @Test func codexLevelAndBurnFollowTheHeadline() {
-        let calm = Self.items(codex: F.codex(five: 30, weekly: 85), codexChoice: .codexWindow("5-hour"))["codex"]
-        #expect(calm?.level == .normal)
-        #expect(calm?.tag == "5h")
+        let warning = Self.items(codex: F.codex(five: 30, weekly: 85), codexChoice: .codexWindow("5-hour"))["codex"]
+        #expect(warning?.level == .warning)
+        #expect(warning?.tag == "wk")
         let fast = Self.items(codex: F.codex(five: 70, weekly: 20), codexChoice: .codexWindow("5-hour"))["codex"]
         #expect(fast?.runOutMarker == true)
         #expect(fast?.burnsFast == true)
@@ -1087,8 +1087,9 @@ import Testing
         let full = CodexLimitsEntry(observation: CodexLimitObservation(planType: "plus", observedAt: F.now, origin: .live, windows: windows),
                                     state: .live)
         let item = Self.items(codex: full, codexChoice: .codexWindow("5-hour"))["codex"]
-        #expect(item?.value == "30%")
+        #expect(item?.value == "100%")
         #expect(item?.level == .critical)
+        #expect(item?.tag == "wk")
         let reached = Self.items(codex: F.codex(five: 90, weekly: 40, fiveReached: true), codexChoice: .codexWindow("5-hour"))["codex"]
         #expect(reached?.level == .critical)
     }
@@ -1150,8 +1151,9 @@ import Testing
     @Test func defaultWindowAtHundredSetsTheStyle() {
         let windows: [ClaudeLimit] = [.fiveHour(100, resetsAt: F.now.addingTimeInterval(2.5 * 3600)), .model("Fable", 30, resetsAt: F.window.end)]
         let item = Self.item(windows, .claude(.model("Fable")))
-        #expect(item?.value == "30%")
+        #expect(item?.value == "100%")
         #expect(item?.level == .critical)
+        #expect(item?.tag == "5h")
         let calm: [ClaudeLimit] = [.fiveHour(40, resetsAt: F.now.addingTimeInterval(2.5 * 3600)), .model("Fable", 30, resetsAt: F.window.end)]
         #expect(Self.item(calm, .claude(.model("Fable")))?.level == .normal)
     }
@@ -1227,7 +1229,7 @@ import Testing
 
     /// Every owner with `thresholds`; markers off so only levels matter.
     static func config(_ thresholds: [Int], claude: HeadlineChoice? = nil) -> Configuration {
-        var c = Configuration()
+        var c = Configuration(showResetCountdown: false)
         c.accounts = [
             Account(id: "sub", displayName: "Max", kind: .subscription(SubscriptionSettings(credentialDirectory: "~/.a", thresholds: thresholds))),
             Account(id: "own", displayName: "Personal",
@@ -1268,7 +1270,7 @@ import Testing
     /// the headline is a real limit.
     @Test func fullSevenDayWindowIsARealLimit() {
         let item = Self.items(Self.config([80, 90], claude: .claude(.fiveHour)), sub: F.sub(seven: 100, five: 40))["sub"]
-        #expect(item?.value == "40%")
+        #expect(item?.value == "100%")
         #expect(item?.level == .critical)
         #expect(item?.overLimit == true)
     }
@@ -1419,27 +1421,22 @@ import Testing
         #expect(BarLayout.segments(snapshot: s, configuration: c).first { $0.id == "sub" }?.runOutGlyph == "↗")
     }
 
-    /// The section header follows the direction like the bar entry.
+    /// The section header follows the direction like the bar entry, with
+    /// "left" in the accessibility value only in remaining (FR-009).
     @Test func headerInRemaining() {
-        let sub = F.sub(seven: 70)
-        let headline = HeadlineWindow.claude(accountId: "sub", status: sub.status, choice: nil, now: F.now)
-        let header = HeadlineWindow.claudeHeader(headline, entry: sub, thresholds: [80, 90], direction: .remaining, now: F.now)
+        let claude = HeadlineWindow.claudePresentation(accountId: "sub", entry: F.sub(seven: 70), choice: nil,
+                                                       thresholds: [80, 90], now: F.now)
+        let header = claude?.header(direction: .remaining)
         #expect(header?.value == "30%")
         #expect(header?.accessibilityValue == "30% left")
-        let used = HeadlineWindow.claudeHeader(headline, entry: sub, thresholds: [80, 90], direction: .used, now: F.now)
+        let used = claude?.header(direction: .used)
         #expect(used?.value == "70%")
         #expect(used?.accessibilityValue == "70%")
         #expect(used?.level == header?.level)
-        let codex = F.codex(weekly: 60)
-        let codexHeadline = HeadlineWindow.codex(accountId: "codex", entry: codex, choice: nil, now: F.now)
-        let codexHeader = HeadlineWindow.codexHeader(codexHeadline, entry: codex, thresholds: [], direction: .remaining, now: F.now)
-        #expect(codexHeader?.value == "40%")
-        #expect(codexHeader?.accessibilityValue == "40% left")
-        // An absent chosen window shows the default in the direction (spec 040 FR-010).
-        let noFive = SubscriptionEntry(status: SubscriptionStatus(windows: [.sevenDay(70, resetsAt: F.window.end)], fetchedAt: F.now),
-                                       state: .ok)
-        let fiveHeadline = HeadlineWindow.claude(accountId: "sub", status: noFive.status, choice: .claude(.fiveHour), now: F.now)
-        #expect(HeadlineWindow.claudeHeader(fiveHeadline, entry: noFive, thresholds: [], direction: .remaining, now: F.now)?.value == "30%")
+        let codex = HeadlineWindow.codexPresentation(accountId: "codex", entry: F.codex(weekly: 60), choice: nil,
+                                                     thresholds: [], now: F.now)?.header(direction: .remaining)
+        #expect(codex?.value == "40%")
+        #expect(codex?.accessibilityValue == "40% left")
     }
 }
 
@@ -1614,5 +1611,140 @@ import Testing
 
     @Test func shotBudgetOwnerSkipsAGroupWithoutAnAmount() {
         #expect(BarLayout.shotBudgetOwner(snapshot: snapshot(), configuration: config(amount: nil)) == nil)
+    }
+}
+
+/// Spec 046 FR-001 to FR-004: the bar displays the selected window's own values.
+@Suite struct SevereWindowBarLayoutTests {
+    typealias F = RunOutMarkerBarLayoutTests
+    typealias H = HeadlineBarLayoutTests
+    typealias T = ThresholdLevelBarLayoutTests
+
+    @Test func thresholdOverridesThePreferenceAndReturnsToIt() {
+        let choice = HeadlineChoice.claude(.sevenDay)
+        let hot = H.claude(F.sub(seven: 40, five: 95), choice)
+        #expect(hot?.tag == "5h")
+        #expect(hot?.value == "95%")
+        #expect(hot?.level == .warning)
+        let calm = H.claude(F.sub(seven: 40, five: 70), choice)
+        #expect(calm?.tag == nil)
+        #expect(calm?.value == "40%")
+    }
+
+    /// Spec 046 FR-003: windows tied on level and used percent keep the
+    /// preferred window ahead of row order. The preferred 7-day window is
+    /// the second tied row, so letting row order decide would show the
+    /// 5-hour window with its "5h" tag; the 5-hour case shows the tie-break
+    /// also keeps a preferred first row.
+    @Test func exactTieKeepsThePreferredWindow() {
+        let seven = H.claude(F.sub(seven: 86, five: 86), .claude(.sevenDay))
+        #expect(seven?.tag == nil)
+        #expect(seven?.value == "86%")
+        #expect(seven?.level == .warning)
+        let five = H.claude(F.sub(seven: 86, five: 86), .claude(.fiveHour))
+        #expect(five?.tag == "5h")
+        #expect(five?.value == "86%")
+    }
+
+    @Test func codexFlagWinsEvenBelowOneHundredPercent() {
+        let codex = F.codex(five: 32, weekly: 90, fiveReached: true)
+        let hot = H.items(codex: codex)["codex"]
+        #expect(hot?.tag == "5h")
+        #expect(hot?.value == "32%")
+        #expect(hot?.overLimit == true)
+    }
+
+    /// Spec 046 FR-002: a real limit takes precedence over a critical
+    /// threshold, so the reached 5-hour window at 32% wins the shown selection
+    /// over a weekly window at 95%, critical only through the thresholds
+    /// 80 and 90.
+    @Test func realLimitOutranksCriticalThresholdForCodex() {
+        let codex = F.codex(five: 32, weekly: 95, fiveReached: true)
+        let hot = T.items(T.config([80, 90]), codex: codex)["codex"]
+        #expect(hot?.tag == "5h")
+        #expect(hot?.value == "32%")
+        #expect(hot?.level == .critical)
+        #expect(hot?.overLimit == true)
+    }
+
+    /// Spec 046 FR-002 for Claude: the full 5-hour window is a real limit,
+    /// critical and over limit, and overrides the preferred 7-day window. A
+    /// Claude real limit is 100% utilization, which also wins the percent
+    /// tie-break, so the precedence of a real limit over a threshold-critical
+    /// window is discriminated by realLimitOutranksCriticalThresholdForCodex.
+    @Test func realLimitOutranksCriticalThresholdForClaude() {
+        let status = SubscriptionStatus(windows: [ClaudeLimit.fiveHour(100, resetsAt: F.now.addingTimeInterval(2.5 * 3600)),
+                                                  ClaudeLimit.sevenDay(40, resetsAt: F.window.end),
+                                                  ClaudeLimit.model("Fable", 95, resetsAt: F.window.end)],
+                                        fetchedAt: F.now)
+        let hot = T.items(T.config([80, 90]), sub: SubscriptionEntry(status: status, state: .ok))["sub"]
+        #expect(hot?.tag == "5h")
+        #expect(hot?.value == "100%")
+        #expect(hot?.level == .critical)
+        #expect(hot?.overLimit == true)
+    }
+
+    /// Spec 046 FR-001, FR-002: a model limit counts as a candidate, so a
+    /// Fable limit at 95%, critical only through the thresholds 80 and 90, is
+    /// the shown window over the calm 5-hour plan window.
+    @Test func thresholdCriticalModelLimitOutranksCalmPlanWindows() {
+        let status = SubscriptionStatus(windows: [ClaudeLimit.fiveHour(30, resetsAt: F.now.addingTimeInterval(2.5 * 3600)),
+                                                  ClaudeLimit.model("Fable", 95, resetsAt: F.window.end)],
+                                        fetchedAt: F.now)
+        let hot = T.items(T.config([80, 90]), sub: SubscriptionEntry(status: status, state: .ok))["sub"]
+        #expect(hot?.tag == "Fable")
+        #expect(hot?.value == "95%")
+        #expect(hot?.level == .critical)
+        #expect(hot?.overLimit == false)
+    }
+
+    /// Spec 046 FR-003: real limits without a reset time tie on their
+    /// resets, so the higher used percent wins. The 110% Fable limit comes
+    /// after the 105% 5-hour window, and the preferred 7-day window is
+    /// normal, so keeping the first real limit on a reset tie would show
+    /// the 5-hour window instead.
+    @Test func realLimitsWithoutAResetPreferTheHigherPercent() {
+        let status = SubscriptionStatus(windows: [ClaudeLimit.fiveHour(105, resetsAt: nil),
+                                                  ClaudeLimit.sevenDay(40, resetsAt: F.window.end),
+                                                  ClaudeLimit.model("Fable", 110, resetsAt: nil)],
+                                        fetchedAt: F.now)
+        let hot = T.items(T.config([80, 90]), sub: SubscriptionEntry(status: status, state: .ok))["sub"]
+        #expect(hot?.tag == "Fable")
+        #expect(hot?.value == "110%")
+        #expect(hot?.level == .critical)
+        #expect(hot?.overLimit == true)
+        #expect(hot?.countdownResetsAt == nil)
+    }
+
+    /// Spec 046 FR-003 for Codex: two reached windows without a reset time,
+    /// the weekly one later in row order and higher. The preferred 5-hour
+    /// window is the lower one, so keeping the first reached window, or the
+    /// preferred one, on a reset tie would show the 5-hour window instead.
+    @Test func codexReachedWindowsWithoutAResetPreferTheHigherPercent() {
+        let codex = CodexLimitsEntry(observation: CodexLimitObservation(planType: "plus", observedAt: F.now, origin: .live, windows: [
+            CodexLimitWindow(lengthMinutes: 300, usedPercent: 104, resetsAt: nil, limitReached: true),
+            CodexLimitWindow(lengthMinutes: 10080, usedPercent: 110, resetsAt: nil, limitReached: true),
+        ]), state: .live)
+        let hot = H.items(codex: codex, codexChoice: .codexWindow("5-hour"))["codex"]
+        #expect(hot?.tag == "wk")
+        #expect(hot?.value == "110%")
+        #expect(hot?.level == .critical)
+        #expect(hot?.overLimit == true)
+    }
+
+    /// Spec 046 FR-003: windows tied on level and used percent, none of
+    /// them the preferred window (the 7-day window, normal), keep the first
+    /// tied row in row order. Keeping the last tied row would show Opus.
+    @Test func tiedWarningWindowsKeepTheFirstRow() {
+        let status = SubscriptionStatus(windows: [ClaudeLimit.fiveHour(85, resetsAt: F.now.addingTimeInterval(2.5 * 3600)),
+                                                  ClaudeLimit.sevenDay(40, resetsAt: F.window.end),
+                                                  ClaudeLimit.model("Fable", 85, resetsAt: F.window.end),
+                                                  ClaudeLimit.model("Opus", 85, resetsAt: F.window.end)],
+                                        fetchedAt: F.now)
+        let hot = T.items(T.config([80, 90]), sub: SubscriptionEntry(status: status, state: .ok))["sub"]
+        #expect(hot?.tag == "5h")
+        #expect(hot?.value == "85%")
+        #expect(hot?.level == .warning)
+        #expect(hot?.overLimit == false)
     }
 }

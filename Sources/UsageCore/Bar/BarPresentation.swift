@@ -104,7 +104,7 @@ public enum BarPresentation {
         }
         return BarEntryPresentation(id: item.id, icon: item.icon, glyph: glyph, valueText: valueText,
                                     iconTone: iconTone, textTone: textTone, pill: pill,
-                                    accessibilityText: accessibilityText(item, valueText: (item.stale ? "~" : "") + item.accessibilityValue),
+                                    accessibilityText: accessibilityText(item),
                                     runOutMarker: item.runOutGlyph,
                                     tag: item.tag)
     }
@@ -117,15 +117,27 @@ public enum BarPresentation {
     /// An entry with a tag names its window in full after its name
     /// ("Claude Max 5-hour window 58%", spec 027 FR-009). `valueText` is the
     /// value in words: "30% left" in direction remaining (spec 030 FR-009).
-    private static func accessibilityText(_ item: BarItem, valueText: String) -> String {
+    /// A countdown separates the same parts with commas and says "stale"
+    /// in words ("Max 5-hour window, over limit, resets in 2 hours 14
+    /// minutes", spec 046 FR-007).
+    private static func accessibilityText(_ item: BarItem) -> String {
         let name = [item.name, item.tag != nil ? item.windowName : nil].compactMap { $0 }.joined(separator: " ")
-        let text: String
-        switch item.level {
-        case .normal: text = "\(name) \(valueText)"
-        case .warning: text = "\(name) warning \(valueText)"
-        case .critical: text = item.overLimit ? "\(name) over limit \(valueText)" : "\(name) critical \(valueText)"
+        if item.countdownResetsAt != nil {
+            let parts = [name, levelText(item), item.stale ? "stale" : nil, item.accessibilityValue]
+            return parts.compactMap { $0 }.joined(separator: ", ") + item.accessibilitySuffix
         }
-        return text + item.accessibilitySuffix
+        let valueText = (item.stale ? "~" : "") + item.accessibilityValue
+        return [name, levelText(item), valueText].compactMap { $0 }.joined(separator: " ") + item.accessibilitySuffix
+    }
+
+    /// The level in words: "warning", "critical", or "over limit" for a
+    /// real limit (spec 030 FR-004); nil at the normal level.
+    private static func levelText(_ item: BarItem) -> String? {
+        switch item.level {
+        case .normal: return nil
+        case .warning: return "warning"
+        case .critical: return item.overLimit ? "over limit" : "critical"
+        }
     }
 
     /// True when any part of the bar carries a level color, so the bar is
