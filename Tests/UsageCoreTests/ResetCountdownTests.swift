@@ -116,6 +116,23 @@ import Testing
         #expect(BarLayout.nextCountdownUpdate(items: [item], now: Self.now) == Self.now.addingTimeInterval(tick))
     }
 
+    /// Spec 046 FR-008: the tick is always after `now` and at most a minute
+    /// later, also for a finite but absurdly far reset, such as an
+    /// `Int64.max` epoch an upstream source can send. There a `Date` cannot
+    /// hold the minute boundary exactly, and a tick at or before `now`
+    /// would re-arm the countdown without a pause.
+    @Test func farResetStillTicksAfterNowWithinAMinute() {
+        let reset = Date(timeIntervalSince1970: Double(Int64.max))
+        let item = BarItem(id: "a", icon: "", name: "", value: "", level: .critical, stale: false, overLimit: true,
+                           countdownResetsAt: reset)
+        for step in 0..<515 {
+            let now = Self.now.addingTimeInterval(Double(step * 7))
+            let tick = ResetCountdown.nextTick(resetsAt: reset, now: now)
+            #expect(tick.map { $0 > now && $0 <= now.addingTimeInterval(60) } == true, "now + \(step * 7) s")
+            #expect(BarLayout.nextCountdownUpdate(items: [item], now: now) == tick)
+        }
+    }
+
     /// Spec 046 FR-007, FR-008: with 61 seconds left the bar shows `2m` and
     /// redraws one second later as `1m`, not a minute later, then at the
     /// reset, without new usage data.

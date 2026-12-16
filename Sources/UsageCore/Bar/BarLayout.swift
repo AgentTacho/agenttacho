@@ -184,7 +184,8 @@ public enum BarLayout {
     /// Spec 046 FR-008: one shared minute tick across visible countdowns,
     /// at the earliest instant one of them drops a minute, so a countdown
     /// never shows a stale minute. In its final minute a countdown's tick
-    /// is its exact reset deadline. Nil without a visible countdown.
+    /// is its exact reset deadline. Always after `now` and at most a minute
+    /// later; nil without a visible countdown.
     public static func nextCountdownUpdate(items: [BarItem], now: Date) -> Date? {
         items.compactMap(\.countdownResetsAt).compactMap { ResetCountdown.nextTick(resetsAt: $0, now: now) }.min()
     }
