@@ -180,6 +180,17 @@ import Testing
         #expect(BarLayout.nextCountdownUpdate(items: [passed], now: late) == nil)
     }
 
+    /// Spec 046 FR-008: a countdown task that starts late, such as the
+    /// Settings preview after its draft turns the countdown on 50 seconds
+    /// after the last redraw, sleeps only the time left to the tick by the
+    /// wall clock, and redraws at once when the tick has passed.
+    @Test func lateTaskSleepsOnlyUntilTheTickByTheWallClock() {
+        let tick = Self.now.addingTimeInterval(60)
+        #expect(BarLayout.countdownDelay(until: tick, now: Self.now) == 60)
+        #expect(BarLayout.countdownDelay(until: tick, now: Self.now.addingTimeInterval(50)) == 10)
+        #expect(BarLayout.countdownDelay(until: tick, now: Self.now.addingTimeInterval(75)) == 0)
+    }
+
     @Test func realLimitWithLatestResetWinsEvenWhenCountdownIsOff() throws {
         let snapshot = Self.snapshot(five: 104, seven: 100)
         var config = F.config()

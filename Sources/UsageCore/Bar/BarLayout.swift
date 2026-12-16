@@ -190,6 +190,16 @@ public enum BarLayout {
         items.compactMap(\.countdownResetsAt).compactMap { ResetCountdown.nextTick(resetsAt: $0, now: now) }.min()
     }
 
+    /// Spec 046 FR-008: how long a countdown task sleeps before its next
+    /// redraw, counted from the wall clock when the task runs rather than
+    /// from the redraw that scheduled it. A task that starts late, such as
+    /// the Settings preview after its draft turns a countdown on, then
+    /// sleeps only until the tick, and redraws at once when the tick has
+    /// passed. Never negative.
+    public static func countdownDelay(until next: Date, now: Date) -> TimeInterval {
+        max(0, next.timeIntervalSince(now))
+    }
+
     /// A group member's share: its spend in the group's window as a percent
     /// of the group budget, styled by the group's thresholds with the one
     /// level rule (spec 030 FR-004), with the group's placeholder and stale

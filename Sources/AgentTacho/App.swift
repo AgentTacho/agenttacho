@@ -254,7 +254,7 @@ final class AppModel {
         guard let next = BarLayout.nextCountdownUpdate(items: barItems, now: now) else { return }
         countdownTask = Task { [weak self] in
             do {
-                try await Task.sleep(for: .seconds(next.timeIntervalSince(now)))
+                try await Task.sleep(for: .seconds(BarLayout.countdownDelay(until: next, now: .now)))
             } catch {
                 return
             }

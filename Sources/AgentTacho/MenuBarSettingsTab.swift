@@ -94,7 +94,7 @@ struct MenuBarSettingsTab: View {
         .task(id: PreviewSchedule(now: now, next: nextUpdate)) {
             guard let nextUpdate else { return }
             do {
-                try await Task.sleep(for: .seconds(nextUpdate.timeIntervalSince(now)))
+                try await Task.sleep(for: .seconds(BarLayout.countdownDelay(until: nextUpdate, now: .now)))
             } catch {
                 return
             }
