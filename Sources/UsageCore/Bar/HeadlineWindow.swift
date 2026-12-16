@@ -200,8 +200,10 @@ public enum HeadlineWindow {
                                     resetsAt: windows[index].resetsAt, windowTag: tag(codexName: windows[index].name))
     }
     /// A Claude subscription. `status` is the fetched status (the entry's,
-    /// not yet effective); percents are taken at `now` (spec 010 FR-016),
-    /// paces at the fetch time. A chosen window applies only while the
+    /// not yet effective); `now` picks the effective window (spec 010
+    /// FR-016) whose pace is taken at the fetch time. The percent the bar
+    /// and header show comes from `claudePresentation` (spec 046 FR-004).
+    /// A chosen window applies only while the
     /// status contains a window with that identity; otherwise the default
     /// window does and the stored choice stays as it is (spec 040 FR-009,
     /// FR-010). Without a status or without a plan window there is no
