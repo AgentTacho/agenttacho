@@ -176,24 +176,21 @@ public enum HeadlineWindow {
     }
 
     /// Spec 046 FR-001 to FR-005: retain the winning row even when Codex has
-    /// reported more than one window with the same name.
+    /// reported more than one window with the same name. The preferred row
+    /// and the default window come from `codex` and `barWindow(now:)`, like
+    /// `claude` for a Claude plan, so the rule exists once.
     public static func codexPresentation(accountId: String, entry: CodexLimitsEntry, choice: HeadlineChoice?,
                                          thresholds: [Int], now: Date) -> SubscriptionHeadline? {
         let windows = entry.windows(now: now)
-        guard let fallback = windows.last else { return nil }
-        let preferredIndex: Int
-        if case .codexWindow(let name)? = choice, let chosen = windows.lastIndex(where: { $0.name == name }) {
-            preferredIndex = chosen
-        } else {
-            preferredIndex = windows.index(before: windows.endIndex)
-        }
+        guard let preferred = codex(accountId: accountId, entry: entry, choice: choice, now: now),
+              let preferredIndex = codexHeadlineIndex(preferred, windows: windows),
+              let fallback = entry.barWindow(now: now) else { return nil }
         let thresholds = LevelThresholds(thresholds)
         let candidates = windows.map {
             Attention(used: $0.usedPercent, resetsAt: $0.resetsAt,
                       level: thresholds.decide(utilization: $0.usedPercent, limitReached: $0.limitReached))
         }
         guard let index = shownIndex(candidates, preferred: preferredIndex, now: now) else { return nil }
-        let preferred = resolveCodex(windows[preferredIndex], fallback: fallback, entry: entry, accountId: accountId, now: now)
         let shown = resolveCodex(windows[index], fallback: fallback, entry: entry, accountId: accountId, now: now)
         return SubscriptionHeadline(preferred: preferred, shown: shown, level: candidates[index].level,
                                     isOverride: index != preferredIndex, shownCodexIndex: index,
@@ -270,7 +267,8 @@ public enum HeadlineWindow {
     /// resolve to the last, like `barWindow` and the burn inputs. Nil when
     /// the plan has no effective window.
     public static func codex(accountId: String, entry: CodexLimitsEntry, choice: HeadlineChoice?, now: Date) -> ResolvedHeadline? {
-        // One definition of the default window, shared with `choice(forCodex:)`.
+        // One definition of the default window, shared with `choice(forCodex:)`
+        // and `codexPresentation`.
         guard let longest = entry.barWindow(now: now) else { return nil }
         let windows = entry.windows(now: now)
         var window = longest

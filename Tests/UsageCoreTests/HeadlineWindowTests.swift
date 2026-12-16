@@ -518,6 +518,19 @@ import Testing
         #expect(result.overrideNote == "Showing 5-hour due to usage")
     }
 
+    /// Spec 046 FR-005: the presentation's preferred row is the `codex`
+    /// headline for every choice; an unknown name falls back to the default.
+    @Test(arguments: [nil, .codexWindow("5-hour"), .codexWindow("weekly"), .codexWindow("daily")] as [HeadlineChoice?])
+    func codexPresentationPrefersTheCodexHeadline(choice: HeadlineChoice?) throws {
+        let codex = CodexHeadlineWindowTests.self
+        let headline = codex.resolve(codex.plus, choice)
+        let result = try #require(HeadlineWindow.codexPresentation(accountId: "acc-codex", entry: codex.plus, choice: choice,
+                                                                   thresholds: [], now: codex.now))
+        #expect(result.preferred == headline)
+        #expect(result.shown == headline)
+        #expect(!result.isOverride)
+    }
+
     @Test func duplicateCodexNamesUseTheExistingProviderDeduplication() throws {
         let windows = [
             CodexLimitWindow(lengthMinutes: 300, usedPercent: 55, resetsAt: F.now.addingTimeInterval(F.hour)),
