@@ -236,9 +236,4 @@ public struct CodexLimitsEntry: Equatable, Sendable {
     public func observedWithReset(_ name: String) -> Bool {
         observation?.windows.last { $0.name == name }?.resetsAt != nil
     }
-
-    /// True when any effective window carries the limit-reached note (FR-012).
-    public func anyLimitReached(now: Date) -> Bool {
-        windows(now: now).contains { $0.limitReached }
-    }
 }

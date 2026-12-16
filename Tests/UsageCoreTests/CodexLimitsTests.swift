@@ -56,16 +56,6 @@ import Testing
         #expect(none.windows(now: Self.now).isEmpty)
     }
 
-    @Test func anyLimitReachedFollowsEffectiveWindows() {
-        let entry = CodexLimitsEntry(observation: Self.observation([
-            Self.window(300, 100, resetsIn: 600, reached: true), Self.window(10080, 40, resetsIn: 86400),
-        ]), state: .live)
-        #expect(entry.anyLimitReached(now: Self.now))
-        #expect(!entry.anyLimitReached(now: Self.now.addingTimeInterval(601)))
-        let calm = CodexLimitsEntry(observation: Self.observation([Self.window(300, 50)]), state: .live)
-        #expect(!calm.anyLimitReached(now: Self.now))
-    }
-
     /// research R2: at least 100% is reached; a reached flag from the source
     /// marks the window with the highest percent.
     @Test func limitReachedRule() {
