@@ -79,7 +79,7 @@ A subscriber can turn the countdown off in Menu Bar Settings. The preview reflec
 - **FR-008** Visible countdowns MUST update on a shared minute tick and at known reset deadlines, without requiring new usage data. At that deadline, re-evaluate the shown window and show its percent if a countdown is unavailable. Time-driven bar updates are only needed while a countdown is visible.
 - **FR-009** Menu Bar Settings MUST offer a checkbox called `Show time until reset at a limit`, defaulted on for both new and older configurations. The setting MUST persist. The Menu Bar preview MUST demonstrate the resulting bar treatment with the setting enabled and disabled.
 - **FR-010** Account alerts, budget and group member values, group thresholds, provider data access, and ordering of the windows MUST retain their existing behavior. Existing switches that control color, symbols, and whether an account appears in the bar still apply.
-- **FR-011** Update the usage and configuration docs and annotate the superseded headline, cross-window and presentation rules in specs 007, 012, 027 and 030. Also annotate the demo rules that the new final frame changes: the calm second Claude account of spec 031 FR-003 and the demo headline and marker coverage of spec 040 FR-020. Provide demo cases and coverage for a threshold override and a real limit. Track the existing shots and website copy that change plus the paired-card candidate under project rules.
+- **FR-011** Update the usage and configuration docs and annotate the superseded headline, cross-window and presentation rules in specs 007, 012, 027 and 030. Also annotate the demo rules that the new final frame changes: the calm second Claude account of spec 031 FR-003 and the demo headline and marker coverage of spec 040 FR-020. Annotate the other rules the shown window and the countdown change: the unavailable bar without a plan window of spec 001 FR-005 and spec 040 FR-009, the stale countdown wording of spec 012 FR-018, and the demo markers and alerts of spec 024 FR-014, US1/AS2 and US2/AS1. Provide demo cases and coverage for a threshold override and a real limit. Track the existing shots and website copy that change plus the paired-card candidate under project rules.
 
 ### Key Entities
 
@@ -101,3 +101,10 @@ A subscriber can turn the countdown off in Menu Bar Settings. The preview reflec
 - Use adjacent header text to explain the threshold switch and the existing dot to show that a click changed the preference. The bar can resize with the duration text as it resizes with percentages.
 - The existing provider reset rules govern the effective window values. The feature adds time-driven rendering for visible countdowns.
 - The countdown earns a candidate entry for a future two-card update.
+
+## Revision Notes
+
+### 2026-12-16: Amendment notes found by the verify gate
+
+- Clarified: FR-011
+- Rationale: the verify gate found rules this feature changes in specs 001, 012, 024 and 040 without a spec 046 note; FR-011 now names them and each of those specs carries its note.
