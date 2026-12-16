@@ -192,15 +192,6 @@ Suggested next five: pick from the 3-star entries (explicit-group-management mov
 
 > Keeping raw text only when a custom marker exists, and a cheap deletion check first, would make memory and per-refresh work scale with changes rather than history.
 
-### opencode-completion-dependency
-
-- **Source**: deep-review
-- **Date**: 2026-10-14
-- **Reference**: 006-multi-harness-usage
-- **Summary**: Counting a completed OpenCode message relies on OpenCode bumping time_updated on completion.
-
-> Re-selecting ids seen incomplete on each refresh would pick up completion whatever time_updated does.
-
 ### codex-fork-structural-signal
 
 - **Source**: deep-review
@@ -209,15 +200,6 @@ Suggested next five: pick from the 3-star entries (explicit-group-management mov
 - **Summary**: The copied parent burst in forked Codex files is detected by time (1 s after the fork).
 
 > A structural end marker, such as the child's own task_started, would remove the assumption that the child's first turn takes longer than a second.
-
-### opencode-update-invariant
-
-- **Source**: deep-review
-- **Date**: 2026-10-14
-- **Reference**: 006-multi-harness-usage
-- **Summary**: The OpenCode first-read bound assumes time_updated is never earlier than time.completed, mitigated by a one-hour margin.
-
-> Stating the invariant in contracts/harness-formats.md (or verifying it against OpenCode's source) would make the margin a documented choice.
 
 ### codex-fork-structural-marker
 
