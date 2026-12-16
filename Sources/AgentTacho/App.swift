@@ -247,13 +247,17 @@ final class AppModel {
         subscriptionPresentationTime = presentationTime
         guard let next = BarLayout.nextCountdownUpdate(items: barItems, now: presentationTime) else { return }
         countdownTask = Task { [weak self] in
-            do {
-                try await Task.sleep(for: .seconds(max(0, next.timeIntervalSinceNow)))
-            } catch {
-                return
+            // Re-read the wall clock after each sleep: a backward clock
+            // correction can end it before the update is due (spec 046 FR-008).
+            while let wait = BarLayout.countdownWait(until: next, now: .now) {
+                do {
+                    try await Task.sleep(for: .seconds(wait))
+                } catch {
+                    return
+                }
             }
             guard !Task.isCancelled else { return }
-            self?.updateCountdownPresentation(now: max(.now, next))
+            self?.updateCountdownPresentation()
         }
     }
 

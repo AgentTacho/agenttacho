@@ -104,6 +104,31 @@ import Testing
         #expect(BarLayout.nextCountdownUpdate(items: [last], now: tick) == reset)
     }
 
+    /// Spec 046 FR-008: a sleep counts elapsed time, so after the clock was
+    /// set back during it, the task wakes before the update is due by the
+    /// wall clock. It waits again, and the bar at the wall clock time still
+    /// shows the countdown instead of the reset.
+    @Test func wakingBeforeTheUpdateIsDueWaitsAgain() throws {
+        let reset = Self.now.addingTimeInterval(30)
+        let snapshot = Self.snapshot(five: 100, fiveResetsAt: reset)
+        var config = F.config()
+        config.showResetCountdown = true
+        let item = try #require(BarLayout.segments(snapshot: snapshot, configuration: config, now: Self.now).first)
+        let next = try #require(BarLayout.nextCountdownUpdate(items: [item], now: Self.now))
+        #expect(next == reset)
+        #expect(BarLayout.countdownWait(until: next, now: Self.now) == 30)
+
+        // The sleep ended after 30 seconds, but the clock went back 5 minutes.
+        let woke = reset.addingTimeInterval(-300)
+        #expect(BarLayout.countdownWait(until: next, now: woke) == 300)
+        let still = try #require(BarLayout.segments(snapshot: snapshot, configuration: config, now: woke).first)
+        #expect(still.value == "↻5m")
+        #expect(still.overLimit)
+
+        #expect(BarLayout.countdownWait(until: next, now: next) == nil)
+        #expect(BarLayout.countdownWait(until: next, now: next.addingTimeInterval(1)) == nil)
+    }
+
     @Test func realLimitWithLatestResetWinsEvenWhenCountdownIsOff() throws {
         let snapshot = Self.snapshot(five: 104, seven: 100)
         var config = F.config()

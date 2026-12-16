@@ -81,13 +81,17 @@ struct MenuBarSettingsTab: View {
         .onAppear { previewTick = .now }
         .task(id: nextUpdate) {
             guard let nextUpdate else { return }
-            do {
-                try await Task.sleep(for: .seconds(max(0, nextUpdate.timeIntervalSinceNow)))
-            } catch {
-                return
+            // Waits again when a backward clock correction ends the sleep
+            // early (spec 046 FR-008).
+            while let wait = BarLayout.countdownWait(until: nextUpdate, now: .now) {
+                do {
+                    try await Task.sleep(for: .seconds(wait))
+                } catch {
+                    return
+                }
             }
             guard !Task.isCancelled else { return }
-            previewTick = max(.now, nextUpdate)
+            previewTick = .now
         }
     }
 

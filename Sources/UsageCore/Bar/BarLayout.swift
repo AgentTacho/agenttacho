@@ -186,6 +186,16 @@ public enum BarLayout {
         items.compactMap(\.countdownResetsAt).compactMap { ResetCountdown.nextTick(resetsAt: $0, now: now) }.min()
     }
 
+    /// Spec 046 FR-008: how long to wait for the countdown update at `next`,
+    /// read against the wall clock `now`; nil once it is due. A sleep
+    /// counts elapsed time, so after a backward clock correction the update
+    /// can still lie ahead when the sleep ends. Waiting again keeps the
+    /// countdown, its window and its level until the reset has arrived.
+    public static func countdownWait(until next: Date, now: Date) -> TimeInterval? {
+        let wait = next.timeIntervalSince(now)
+        return wait > 0 ? wait : nil
+    }
+
     /// A group member's share: its spend in the group's window as a percent
     /// of the group budget, styled by the group's thresholds with the one
     /// level rule (spec 030 FR-004), with the group's placeholder and stale
