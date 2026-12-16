@@ -28,10 +28,12 @@ public struct RowText: Equatable, Sendable {
     /// `observedWithReset` tells a window that reset since the observation
     /// (no reset text) from one observed without a reset time ("not
     /// started", FR-008). A reached Codex limit adds "Limit reached" (FR-007).
-    /// The account's headline row ends with "shown in menu bar" (spec 027
-    /// FR-003). The percent reads in `direction`: "30% left" or "4% over the
-    /// limit" in direction remaining (spec 030 FR-009, FR-012).
-    /// `isInMenuBar` is false for an account hidden from the menu bar.
+    /// The label ends with the row's menu bar state from `isHeadline`,
+    /// `isShownDuringOverride` and `isInMenuBar`, which is false for an
+    /// account hidden from the menu bar: see `menuBarState` (spec 027
+    /// FR-003, spec 046 FR-005). The percent reads in `direction`: "30%
+    /// left" or "4% over the limit" in direction remaining (spec 030
+    /// FR-009, FR-012).
     public static func window(name: String, percent: Int?, direction: DisplayDirection, resetsAt: Date?, observedWithReset: Bool,
                               limitReached: Bool, bar: RowBar?, times: TimeText, isHeadline: Bool = false,
                               isShownDuringOverride: Bool? = nil, isInMenuBar: Bool = true) -> RowText {
