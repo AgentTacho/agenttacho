@@ -16,13 +16,11 @@ public struct ResolvedHeadline: Equatable, Sendable {
     /// True for the default window: the Claude default of spec 040 FR-009
     /// or the longest effective Codex window (FR-005).
     public let isDefault: Bool
-    /// The rounded percent at the snapshot time; nil only for a window
-    /// resolved without values (no status, or no Claude plan window, spec
-    /// 040 FR-009), which can be a `SubscriptionHeadline`'s preferred window
-    /// but never its shown window (see `SubscriptionHeadline.percent`).
-    public let percent: Int?
-    /// The window's pace, for the `↗` marker (spec 011 FR-012); nil without
-    /// a percent.
+    /// The window's pace, for the `↗` marker (spec 011 FR-012); nil when
+    /// the window has none, and always for a window resolved without
+    /// values (no status, or no Claude plan window, spec 040 FR-009). Such
+    /// a window can be a `SubscriptionHeadline`'s preferred window but
+    /// never its shown window.
     public let pace: Pace?
     /// The window's burn key, for the `↑` marker (spec 017 FR-008).
     public let burnKey: BurnWindowKey
@@ -35,12 +33,11 @@ public struct ResolvedHeadline: Equatable, Sendable {
     /// weekly limit", "weekly window", FR-009).
     public let accessibilityName: String
 
-    public init(claudeWindow: ClaudeWindow?, codexName: String?, isDefault: Bool, percent: Int?, pace: Pace?,
+    public init(claudeWindow: ClaudeWindow?, codexName: String?, isDefault: Bool, pace: Pace?,
                 burnKey: BurnWindowKey, tag: String?, rowName: String, accessibilityName: String) {
         self.claudeWindow = claudeWindow
         self.codexName = codexName
         self.isDefault = isDefault
-        self.percent = percent
         self.pace = pace
         self.burnKey = burnKey
         self.tag = tag
@@ -85,9 +82,9 @@ public struct SubscriptionHeadline: Equatable, Sendable {
     public let preferred: ResolvedHeadline
     public let shown: ResolvedHeadline
     /// The shown window's rounded percent at the snapshot time, which the
-    /// bar entry and the section header draw (spec 046 FR-004). Not
-    /// optional like `shown.percent`: the shown window is always one of the
-    /// account's windows, which carry values.
+    /// bar entry and the section header draw (spec 046 FR-004). Never
+    /// missing: the shown window is always one of the account's windows,
+    /// which carry values.
     public let percent: Int
     public let level: LevelDecision
     public let isOverride: Bool
@@ -208,14 +205,14 @@ public enum HeadlineWindow {
     /// status contains a window with that identity; otherwise the default
     /// window does and the stored choice stays as it is (spec 040 FR-009,
     /// FR-010). Without a status or without a plan window there is no
-    /// headline: percent nil and no tag, under the `sevenDay` identity.
+    /// headline: no pace and no tag, under the `sevenDay` identity.
     public static func claude(accountId: String, status: SubscriptionStatus?, choice: HeadlineChoice?, now: Date) -> ResolvedHeadline {
         let effective = status?.effective(now: now)
         let fallback = status?.defaultWindow
         var chosen = fallback
         if let id = choice?.claudeWindow, let window = status?.window(id) { chosen = window }
         guard let status, let window = chosen else {
-            return ResolvedHeadline(claudeWindow: .sevenDay, codexName: nil, isDefault: true, percent: nil, pace: nil,
+            return ResolvedHeadline(claudeWindow: .sevenDay, codexName: nil, isDefault: true, pace: nil,
                                     burnKey: .claude(accountId, .sevenDay), tag: nil, rowName: ClaudeLimits.sevenDayName,
                                     accessibilityName: "\(ClaudeLimits.sevenDayName) window")
         }
@@ -227,7 +224,6 @@ public enum HeadlineWindow {
                                       accountId: String, now: Date) -> ResolvedHeadline {
         let isDefault = window.identity == fallback?.identity
         return ResolvedHeadline(claudeWindow: window.identity, codexName: nil, isDefault: isDefault,
-                                percent: PercentFormatter.rounded(window.utilizationPercent),
                                 pace: status.pace(of: window, now: now),
                                 burnKey: .claude(accountId, window.identity), tag: isDefault ? nil : tag(claude: window),
                                 rowName: window.name, accessibilityName: accessibilityName(window))
@@ -263,7 +259,7 @@ public enum HeadlineWindow {
                                      accountId: String, now: Date) -> ResolvedHeadline {
         let isDefault = window.name == fallback.name
         return ResolvedHeadline(claudeWindow: nil, codexName: window.name, isDefault: isDefault,
-                                percent: PercentFormatter.rounded(window.usedPercent), pace: entry.pace(of: window, now: now),
+                                pace: entry.pace(of: window, now: now),
                                 burnKey: .codex(accountId, window.name), tag: isDefault ? nil : tag(codexName: window.name),
                                 rowName: window.name, accessibilityName: "\(window.name) window")
     }

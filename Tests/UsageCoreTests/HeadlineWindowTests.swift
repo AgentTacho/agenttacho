@@ -21,6 +21,22 @@ import Testing
         HeadlineWindow.claude(accountId: "acc-max", status: status, choice: choice, now: now)
     }
 
+    /// The presentation of a signed-in account with `status`, at the
+    /// default thresholds (spec 046 FR-001 to FR-004).
+    static func presentation(_ status: SubscriptionStatus?, _ choice: HeadlineChoice?) -> SubscriptionHeadline? {
+        HeadlineWindow.claudePresentation(accountId: "acc-max", entry: SubscriptionEntry(status: status, state: .ok),
+                                          choice: choice, thresholds: [], now: now)
+    }
+
+    /// The percent the bar entry and the section header draw for `choice`
+    /// (spec 046 FR-004). No window here reaches the default warning
+    /// threshold, so the shown window is the resolved headline; nil when it
+    /// is another window or there is no presentation.
+    static func shownPercent(_ status: SubscriptionStatus?, _ choice: HeadlineChoice?) -> Int? {
+        guard let presentation = presentation(status, choice), presentation.shown == resolve(status, choice) else { return nil }
+        return presentation.percent
+    }
+
     @Test(arguments: [nil, HeadlineChoice.claude(.sevenDay)])
     func defaultIsTheSevenDayWindow(choice: HeadlineChoice?) {
         let status = Self.status()
@@ -28,7 +44,7 @@ import Testing
         #expect(headline.claudeWindow == .sevenDay)
         #expect(headline.codexName == nil)
         #expect(headline.isDefault)
-        #expect(headline.percent == 70)
+        #expect(Self.shownPercent(status, choice) == 70)
         #expect(headline.tag == nil)
         #expect(headline.rowName == "7-day")
         #expect(headline.accessibilityName == "7-day window")
@@ -40,10 +56,11 @@ import Testing
     /// stays the headline (edge case, spec 010 FR-016).
     @Test func resetModelLimitShowsZeroWithTag() {
         let passed = ClaudeLimit.model("Fable", 31, resetsAt: Self.now.addingTimeInterval(-Self.hour))
-        let headline = Self.resolve(Self.status(models: [passed]), .claude(.model("Fable")))
+        let status = Self.status(models: [passed])
+        let headline = Self.resolve(status, .claude(.model("Fable")))
         #expect(headline.claudeWindow == .model("Fable"))
         #expect(!headline.isDefault)
-        #expect(headline.percent == 0)
+        #expect(Self.shownPercent(status, .claude(.model("Fable"))) == 0)
         #expect(headline.tag == "Fable")
     }
 
@@ -52,7 +69,7 @@ import Testing
         let headline = Self.resolve(status, .claude(.fiveHour))
         #expect(headline.claudeWindow == .fiveHour)
         #expect(!headline.isDefault)
-        #expect(headline.percent == 58)
+        #expect(Self.shownPercent(status, .claude(.fiveHour)) == 58)
         #expect(headline.tag == "5h")
         #expect(headline.rowName == "5-hour")
         #expect(headline.accessibilityName == "5-hour window")
@@ -69,18 +86,20 @@ import Testing
             let headline = Self.resolve(status, .claude(.fiveHour))
             #expect(headline.claudeWindow == .sevenDay)
             #expect(headline.isDefault)
-            #expect(headline.percent == (status == nil ? nil : 70))
+            #expect(Self.shownPercent(status, .claude(.fiveHour)) == (status == nil ? nil : 70))
             #expect(headline.tag == nil)
             #expect(headline.rowName == "7-day")
         }
     }
 
-    /// Without values the default window resolves with percent nil.
+    /// Without values the default window resolves without pace or tag, and
+    /// there is no presentation, so the bar and the header draw no percent.
     @Test func defaultWithoutValues() {
         let headline = Self.resolve(nil, nil)
         #expect(headline.claudeWindow == .sevenDay)
         #expect(headline.isDefault)
-        #expect(headline.percent == nil)
+        #expect(headline.pace == nil)
+        #expect(Self.presentation(nil, nil) == nil)
         #expect(headline.tag == nil)
         #expect(Self.resolve(nil, .claude(.model("Fable"))).isDefault)
     }
@@ -90,7 +109,7 @@ import Testing
         let headline = Self.resolve(status, .claude(.model("Fable")))
         #expect(headline.claudeWindow == .model("Fable"))
         #expect(!headline.isDefault)
-        #expect(headline.percent == 31)
+        #expect(Self.shownPercent(status, .claude(.model("Fable"))) == 31)
         #expect(headline.tag == "Fable")
         #expect(headline.rowName == "Fable")
         #expect(headline.accessibilityName == "Fable weekly limit")
@@ -106,7 +125,7 @@ import Testing
             let headline = Self.resolve(status, choice)
             #expect(headline.claudeWindow == .sevenDay)
             #expect(headline.isDefault)
-            #expect(headline.percent == 70)
+            #expect(Self.shownPercent(status, choice) == 70)
             #expect(headline.tag == nil)
             #expect(headline.rowName == "7-day")
         }
@@ -129,8 +148,9 @@ import Testing
     /// A window whose reset passed shows 0% and keeps the choice (spec 010
     /// FR-016).
     @Test func resetFiveHourWindowShowsZero() {
-        let headline = Self.resolve(Self.status(five: 58, fiveResetsIn: -60), .claude(.fiveHour))
-        #expect(headline.percent == 0)
+        let status = Self.status(five: 58, fiveResetsIn: -60)
+        let headline = Self.resolve(status, .claude(.fiveHour))
+        #expect(Self.shownPercent(status, .claude(.fiveHour)) == 0)
         #expect(headline.tag == "5h")
         #expect(headline.pace == nil)
     }
@@ -165,12 +185,21 @@ import Testing
         HeadlineWindow.codex(accountId: "acc-codex", entry: entry, choice: choice, now: now)
     }
 
+    /// The percent the bar entry and the section header draw for `choice`
+    /// (spec 046 FR-004), as `ClaudeHeadlineWindowTests.shownPercent`.
+    static func shownPercent(_ entry: CodexLimitsEntry, _ choice: HeadlineChoice?) -> Int? {
+        guard let presentation = HeadlineWindow.codexPresentation(accountId: "acc-codex", entry: entry, choice: choice,
+                                                                  thresholds: [], now: now),
+              presentation.shown == resolve(entry, choice) else { return nil }
+        return presentation.percent
+    }
+
     @Test func defaultIsTheLongestWindow() throws {
         let headline = try #require(Self.resolve(Self.plus, nil))
         #expect(headline.claudeWindow == nil)
         #expect(headline.codexName == "weekly")
         #expect(headline.isDefault)
-        #expect(headline.percent == 60)
+        #expect(Self.shownPercent(Self.plus, nil) == 60)
         #expect(headline.tag == nil)
         #expect(headline.rowName == "weekly")
         #expect(headline.accessibilityName == "weekly window")
@@ -181,7 +210,7 @@ import Testing
         let headline = try #require(Self.resolve(Self.plus, .codexWindow("5-hour")))
         #expect(headline.codexName == "5-hour")
         #expect(!headline.isDefault)
-        #expect(headline.percent == 40)
+        #expect(Self.shownPercent(Self.plus, .codexWindow("5-hour")) == 40)
         #expect(headline.tag == "5h")
         #expect(headline.rowName == "5-hour")
         #expect(headline.accessibilityName == "5-hour window")
@@ -196,7 +225,7 @@ import Testing
     @Test func oneRowPerNameIsMarked() throws {
         let entry = Self.entry([Self.window(300, 10), Self.window(310, 45), Self.window(10080, 60)])
         let headline = try #require(Self.resolve(entry, .codexWindow("5-hour")))
-        #expect(headline.percent == 10)
+        #expect(Self.shownPercent(entry, .codexWindow("5-hour")) == 10)
         let windows = entry.windows(now: Self.now)
         #expect(windows.count == 2)
         #expect(HeadlineWindow.codexHeadlineIndex(headline, windows: windows) == 0)
@@ -237,7 +266,7 @@ import Testing
         let headline = try #require(Self.resolve(entry, .codexWindow("5-hour")))
         #expect(headline.isDefault)
         #expect(headline.codexName == "weekly")
-        #expect(headline.percent == 60)
+        #expect(Self.shownPercent(entry, .codexWindow("5-hour")) == 60)
         #expect(headline.tag == nil)
     }
 
@@ -544,25 +573,35 @@ import Testing
         HeadlineWindow.claude(accountId: "acc-max", status: status(windows), choice: choice, now: now)
     }
 
+    /// The percent the bar entry and the section header draw for `choice`,
+    /// as `ClaudeHeadlineWindowTests.shownPercent`.
+    static func shownPercent(_ windows: [ClaudeLimit], _ choice: HeadlineChoice?) -> Int? {
+        ClaudeHeadlineWindowTests.shownPercent(status(windows), choice)
+    }
+
     /// FR-009: the 7-day window, else the longest with a length, else the
     /// first plan window; none without plan windows.
     @Test func defaultWindow() {
         let seven = Self.resolve([.fiveHour(58, resetsAt: Self.reset), .sevenDay(11, resetsAt: Self.weekReset), Self.daily()], nil)
         #expect(seven.claudeWindow == .sevenDay)
         #expect(seven.isDefault)
-        let five = Self.resolve([.fiveHour(58, resetsAt: Self.reset), Self.daily(), .model("Fable", 15, resetsAt: Self.weekReset)], nil)
+        let noSeven: [ClaudeLimit] = [.fiveHour(58, resetsAt: Self.reset), Self.daily(), .model("Fable", 15, resetsAt: Self.weekReset)]
+        let five = Self.resolve(noSeven, nil)
         #expect(five.claudeWindow == .fiveHour)
         #expect(five.isDefault)
         #expect(five.tag == nil)
-        #expect(five.percent == 58)
+        #expect(Self.shownPercent(noSeven, nil) == 58)
         #expect(five.rowName == "5-hour")
-        let daily = Self.resolve([Self.daily(), .model("Fable", 15, resetsAt: Self.weekReset)], nil)
+        let noLength: [ClaudeLimit] = [Self.daily(), .model("Fable", 15, resetsAt: Self.weekReset)]
+        let daily = Self.resolve(noLength, nil)
         #expect(daily.claudeWindow == Self.daily().identity)
         #expect(daily.isDefault)
         #expect(daily.tag == nil)
-        #expect(daily.percent == 40)
-        let none = Self.resolve([.model("Fable", 15, resetsAt: Self.weekReset)], nil)
-        #expect(none.percent == nil)
+        #expect(Self.shownPercent(noLength, nil) == 40)
+        let onlyModel: [ClaudeLimit] = [.model("Fable", 15, resetsAt: Self.weekReset)]
+        let none = Self.resolve(onlyModel, nil)
+        #expect(none.claudeWindow == .sevenDay)
+        #expect(ClaudeHeadlineWindowTests.presentation(Self.status(onlyModel), nil) == nil)
         #expect(none.tag == nil)
         #expect(none.pace == nil)
     }
@@ -576,22 +615,23 @@ import Testing
             #expect(headline.claudeWindow == .sevenDay)
             #expect(headline.isDefault)
             #expect(headline.tag == nil)
-            #expect(headline.percent == 11)
+            #expect(Self.shownPercent(windows, choice) == 11)
         }
         let back = Self.resolve([.fiveHour(58, resetsAt: Self.reset)] + windows, .claude(.fiveHour))
         #expect(back.claudeWindow == .fiveHour)
         #expect(!back.isDefault)
         #expect(back.tag == "5h")
-        #expect(back.percent == 58)
+        #expect(Self.shownPercent([.fiveHour(58, resetsAt: Self.reset)] + windows, .claude(.fiveHour)) == 58)
         #expect(back.pace != nil)
     }
 
     /// US2 scenario 4: an unknown-group window as the headline: its name as
     /// the tag, no pace.
     @Test func unknownGroupWindowAsHeadline() {
-        let headline = Self.resolve([.sevenDay(11, resetsAt: Self.weekReset), Self.daily()], .claude(Self.daily().identity))
+        let windows: [ClaudeLimit] = [.sevenDay(11, resetsAt: Self.weekReset), Self.daily()]
+        let headline = Self.resolve(windows, .claude(Self.daily().identity))
         #expect(headline.tag == "daily")
-        #expect(headline.percent == 40)
+        #expect(Self.shownPercent(windows, .claude(Self.daily().identity)) == 40)
         #expect(headline.pace == nil)
         #expect(headline.rowName == "daily")
         #expect(headline.accessibilityName == "daily window")
@@ -685,7 +725,7 @@ import Testing
         let entry = CodexLimitsEntry(observation: observation, state: .live)
         let result = try #require(HeadlineWindow.codexPresentation(accountId: "a", entry: entry, choice: .codexWindow("5-hour"),
                                                                    thresholds: [], now: F.now))
-        #expect(result.shown.percent == 55)
+        #expect(result.shown.codexName == "5-hour")
         #expect(result.percent == 55)
         #expect(result.shownCodexIndex == 0)
         #expect(!result.isOverride)
@@ -704,7 +744,7 @@ import Testing
         #expect(result.preferred.claudeWindow == .sevenDay)
         #expect(result.shown.claudeWindow == .fiveHour)
         #expect(result.shown.tag == "5h")
-        #expect(result.shown.percent == 100)
+        #expect(result.percent == 100)
         #expect(result.level.level == .critical)
         #expect(result.level.overLimit == true)
         #expect(result.isOverride)
@@ -724,7 +764,7 @@ import Testing
         #expect(result.preferred.codexName == "weekly")
         #expect(result.shown.codexName == "5-hour")
         #expect(result.shown.tag == "5h")
-        #expect(result.shown.percent == 32)
+        #expect(result.percent == 32)
         #expect(result.level.level == .critical)
         #expect(result.level.overLimit == true)
         #expect(result.shownCodexIndex == 0)
@@ -742,7 +782,7 @@ import Testing
         #expect(result.preferred.claudeWindow == .fiveHour)
         #expect(result.shown.claudeWindow == .model("Fable"))
         #expect(result.shown.tag == "Fable")
-        #expect(result.shown.percent == 95)
+        #expect(result.percent == 95)
         #expect(result.level.level == .critical)
         #expect(result.level.overLimit == false)
         #expect(result.isOverride)
@@ -762,7 +802,7 @@ import Testing
                                                                    thresholds: [80, 90], now: F.now))
         #expect(result.preferred.codexName == "weekly")
         #expect(result.shown.codexName == "5-hour")
-        #expect(result.shown.percent == 100)
+        #expect(result.percent == 100)
         #expect(result.level.level == .critical)
         #expect(result.level.overLimit == true)
         #expect(result.shownCodexIndex == 0)
