@@ -1,5 +1,27 @@
 import Foundation
 
+public enum LogLevel: String, CaseIterable, Sendable {
+    case info, warning, error
+
+    /// The token written to the file, greppable and fixed.
+    public var token: String {
+        switch self {
+        case .info: "INFO"
+        case .warning: "WARN"
+        case .error: "ERROR"
+        }
+    }
+
+    public init?(fileToken: String) {
+        switch fileToken {
+        case "INFO": self = .info
+        case "WARN": self = .warning
+        case "ERROR": self = .error
+        default: return nil
+        }
+    }
+}
+
 /// Append-only diagnostic log with a size cap (FR-036). When the file would
 /// exceed `maxBytes` it is renamed to `<name>.1` (replacing the previous
 /// generation) and a fresh file is started, so the log takes at most twice
@@ -68,8 +90,8 @@ public final class DiagnosticLog: @unchecked Sendable {
         return all.suffix(lines).map(String.init)
     }
 
-    public func append(source: String, message: String, at date: Date = Date()) {
-        let line = "\(formatter.string(from: date)) [\(DiagnosticLog.singleLine(source))] \(DiagnosticLog.singleLine(message))\n"
+    public func append(source: String, message: String, level: LogLevel = .info, at date: Date = Date()) {
+        let line = "\(formatter.string(from: date)) \(level.token) [\(DiagnosticLog.singleLine(source))] \(DiagnosticLog.singleLine(message))\n"
         let data = Data(line.utf8)
         lock.lock(); defer { lock.unlock() }
         let fm = FileManager.default
