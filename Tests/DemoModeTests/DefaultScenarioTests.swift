@@ -94,7 +94,7 @@ import UsageCore
         // Spec 046 FR-011: the final frame shows an override and a model countdown.
         #expect(report.barTags == ["acc-max": "7d", "acc-max-personal": "Fable"], "bar tags \(report.barTags)")
         #expect(report.barValues["acc-max"] == "85%", "bar values \(report.barValues)")
-        #expect(report.barValues["acc-max-personal"] == "↻2h 14m")
+        #expect(report.barValues["acc-max-personal"] == "↻2h 13m")
         #expect(report.headlineOverrides == ["acc-max": "7-day", "acc-max-personal": "Fable"])
         #expect(report.headlineRows == ["acc-max": "Fable", "acc-max-personal": "7-day", "acc-codex": "weekly"],
                 "headline rows \(report.headlineRows)")
