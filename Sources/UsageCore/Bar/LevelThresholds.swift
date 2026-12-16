@@ -3,9 +3,13 @@ import Foundation
 /// The warning and critical thresholds of one level owner (a Claude or
 /// Codex subscription, a group budget or an own budget), derived from its
 /// configured thresholds in used percent (spec 030 FR-002). Every level of
-/// the menu bar and the dropdown goes through `decide(usedPercent:atRealLimit:)`
-/// (FR-001), so the bar, the row percents, the section headers and the red
-/// bar agree with the notifications.
+/// the menu bar and the dropdown goes through one rule (FR-001), so the
+/// bar, the row percents, the section headers and the red bar agree with
+/// the notifications: budgets and member shares through
+/// `decide(usedPercent:)` with their rounded percent; subscription bar
+/// entries, section headers and window rows through
+/// `decide(utilization:limitReached:)` with the window's unrounded
+/// utilization (spec 046 FR-002, FR-004).
 public struct LevelThresholds: Equatable, Sendable {
     /// The lowest positive threshold, or 80 without one.
     public let warning: Int
@@ -19,20 +23,22 @@ public struct LevelThresholds: Equatable, Sendable {
         critical = positive.count > 1 ? positive[1] : 100
     }
 
-    /// The level of `usedPercent` and whether it comes from a real limit
-    /// (FR-002, FR-003, FR-004), decided together so the accessibility
-    /// words cannot drift from the level. A real limit is an explicit
-    /// `atRealLimit` or a used value at or above 100%. It is critical even
-    /// without a percent. Subscription displays use their unrounded
-    /// utilization to decide whether the limit is real (spec 046 FR-002).
-    /// Otherwise critical at or above the critical threshold (critical wins
-    /// when both thresholds are equal), warning at or above the warning
-    /// threshold, normal below it or without a value.
-    public func decide(usedPercent: Int?, atRealLimit: Bool = false) -> LevelDecision {
-        decide(roundedPercent: usedPercent, atRealLimit: atRealLimit || (usedPercent ?? 0) >= 100)
+    /// The level of a rounded `usedPercent` and whether it comes from a
+    /// real limit (FR-002, FR-003, FR-004), decided together so the
+    /// accessibility words cannot drift from the level. A used value at or
+    /// above 100% is a real limit and critical. Otherwise critical at or
+    /// above the critical threshold (critical wins when both thresholds are
+    /// equal), warning at or above the warning threshold, normal below it
+    /// or without a value.
+    public func decide(usedPercent: Int?) -> LevelDecision {
+        decide(roundedPercent: usedPercent, atRealLimit: (usedPercent ?? 0) >= 100)
     }
 
-    /// Spec 046 FR-002: rounding a window to 100% does not make it a real limit.
+    /// The level of a subscription window from its unrounded `utilization`
+    /// (spec 046 FR-002): a real limit is a reached Codex limit, critical
+    /// even without a finite value, or a utilization at or above 100%;
+    /// rounding a window up to 100% does not make it one. Otherwise the
+    /// thresholds apply to the rounded percent as in `decide(usedPercent:)`.
     func decide(utilization: Double, limitReached: Bool) -> LevelDecision {
         let percent = utilization.isFinite ? PercentFormatter.rounded(utilization) : nil
         return decide(roundedPercent: percent, atRealLimit: limitReached || (percent != nil && utilization >= 100))
@@ -45,9 +51,9 @@ public struct LevelThresholds: Equatable, Sendable {
         return LevelDecision(level: used >= warning ? .warning : .normal, overLimit: false)
     }
 
-    /// The level alone, from `decide(usedPercent:atRealLimit:)`.
-    public func level(usedPercent: Int?, atRealLimit: Bool = false) -> BarLevel {
-        decide(usedPercent: usedPercent, atRealLimit: atRealLimit).level
+    /// The level alone, from `decide(usedPercent:)`.
+    public func level(usedPercent: Int?) -> BarLevel {
+        decide(usedPercent: usedPercent).level
     }
 }
 

@@ -37,11 +37,12 @@ import Testing
         #expect([79, 85, 91, 100].map { levels.level(usedPercent: $0) } == row.levels)
     }
 
-    /// FR-003: a real limit is critical below every threshold.
+    /// FR-003, spec 046 FR-002: a reached limit is critical below every
+    /// threshold.
     @Test func realLimitIsAlwaysCritical() {
         for thresholds in [[], [80, 90], [90, 90], [100], [80, 120]] {
-            #expect(LevelThresholds(thresholds).level(usedPercent: 10, atRealLimit: true) == .critical)
-            #expect(LevelThresholds(thresholds).level(usedPercent: 0, atRealLimit: true) == .critical)
+            #expect(LevelThresholds(thresholds).decide(utilization: 10, limitReached: true).level == .critical)
+            #expect(LevelThresholds(thresholds).decide(utilization: 0, limitReached: true).level == .critical)
         }
     }
 
@@ -58,7 +59,8 @@ import Testing
     /// (FR-003).
     @Test func noValueIsNormalUnlessAtARealLimit() {
         #expect(LevelThresholds([80, 90]).level(usedPercent: nil) == .normal)
-        #expect(LevelThresholds([]).level(usedPercent: nil, atRealLimit: true) == .critical)
+        #expect(LevelThresholds([80, 90]).decide(utilization: .nan, limitReached: false).level == .normal)
+        #expect(LevelThresholds([]).decide(utilization: .nan, limitReached: true).level == .critical)
     }
 
     /// FR-003, FR-004: the level and whether it comes from a real limit
@@ -70,14 +72,11 @@ import Testing
         #expect(levels.decide(usedPercent: 100) == LevelDecision(level: .critical, overLimit: true))
         #expect(levels.decide(usedPercent: 115) == LevelDecision(level: .critical, overLimit: true))
         #expect(levels.decide(usedPercent: 85) == LevelDecision(level: .warning, overLimit: false))
-        #expect(levels.decide(usedPercent: 10, atRealLimit: true) == LevelDecision(level: .critical, overLimit: true))
-        #expect(levels.decide(usedPercent: nil, atRealLimit: true) == LevelDecision(level: .critical, overLimit: true))
+        #expect(levels.decide(utilization: 10, limitReached: true) == LevelDecision(level: .critical, overLimit: true))
+        #expect(levels.decide(utilization: .nan, limitReached: true) == LevelDecision(level: .critical, overLimit: true))
         #expect(levels.decide(usedPercent: nil) == LevelDecision(level: .normal, overLimit: false))
         for value in [nil, 0, 50, 85, 91, 100, 130] as [Int?] {
-            for atRealLimit in [false, true] {
-                #expect(levels.decide(usedPercent: value, atRealLimit: atRealLimit).level
-                        == levels.level(usedPercent: value, atRealLimit: atRealLimit))
-            }
+            #expect(levels.decide(usedPercent: value).level == levels.level(usedPercent: value))
         }
     }
 
