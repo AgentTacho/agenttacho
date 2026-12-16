@@ -1631,10 +1631,19 @@ import Testing
         #expect(calm?.value == "40%")
     }
 
+    /// Spec 046 FR-003: windows tied on level and used percent keep the
+    /// preferred window ahead of row order. The preferred 7-day window is
+    /// the second tied row, so letting row order decide would show the
+    /// 5-hour window with its "5h" tag; the 5-hour case shows the tie-break
+    /// also keeps a preferred first row.
     @Test func exactTieKeepsThePreferredWindow() {
-        let hot = H.claude(F.sub(seven: 86, five: 86), .claude(.fiveHour))
-        #expect(hot?.tag == "5h")
-        #expect(hot?.value == "86%")
+        let seven = H.claude(F.sub(seven: 86, five: 86), .claude(.sevenDay))
+        #expect(seven?.tag == nil)
+        #expect(seven?.value == "86%")
+        #expect(seven?.level == .warning)
+        let five = H.claude(F.sub(seven: 86, five: 86), .claude(.fiveHour))
+        #expect(five?.tag == "5h")
+        #expect(five?.value == "86%")
     }
 
     @Test func codexFlagWinsEvenBelowOneHundredPercent() {
