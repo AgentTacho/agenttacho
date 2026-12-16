@@ -245,10 +245,11 @@ final class AppModel {
     /// next tick counts from there, so after a wake, a clock change or a
     /// sleep that ends early or late by the wall clock the countdown shows
     /// the time really left.
-    private func updateCountdownPresentation(now: Date = .now) {
+    private func updateCountdownPresentation() {
         countdownTask?.cancel()
         countdownTask = nil
         guard snapshot != nil else { return }
+        let now = Date.now
         subscriptionPresentationTime = now
         guard let next = BarLayout.nextCountdownUpdate(items: barItems, now: now) else { return }
         countdownTask = Task { [weak self] in
