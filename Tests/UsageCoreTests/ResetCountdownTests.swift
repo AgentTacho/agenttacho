@@ -25,9 +25,10 @@ import Testing
         #expect(ResetCountdown(resetsAt: reset, now: reset) == nil)
     }
 
-    private static func snapshot(five: Double, seven: Double = 40, stale: Bool = false) -> UsageSnapshot {
+    private static func snapshot(five: Double, seven: Double = 40, stale: Bool = false,
+                                 fiveResetsAt: Date = deadline) -> UsageSnapshot {
         var snapshot = UsageSnapshot(generatedAt: now, window: F.window, windowSource: .fallback)
-        let status = SubscriptionStatus(windows: [.fiveHour(five, resetsAt: deadline), .sevenDay(seven, resetsAt: F.window.end)],
+        let status = SubscriptionStatus(windows: [.fiveHour(five, resetsAt: fiveResetsAt), .sevenDay(seven, resetsAt: F.window.end)],
                                         fetchedAt: now)
         snapshot.subscriptions["sub"] = SubscriptionEntry(status: status, state: stale ? .stale(lastGoodAt: now, error: "offline") : .ok)
         return snapshot
@@ -52,18 +53,55 @@ import Testing
         #expect(BarLayout.nextCountdownUpdate(items: [reset], now: Self.deadline) == nil)
     }
 
-
-    @Test func sharesOneMinuteTickAndSchedulesExactResetWhenItComesFirst() {
+    /// Spec 046 FR-008: one shared tick at the earliest minute change of
+    /// any countdown. `early` drops from 2m to 1m first, then `late` from
+    /// 5m to 4m, then `early` reaches its exact reset.
+    @Test func sharesOneTickAtTheEarliestMinuteChangeAndTheExactReset() {
         let now = Self.now
         let early = now.addingTimeInterval(90)
         let late = now.addingTimeInterval(300)
         let items = [early, late].enumerated().map { index, reset in
-            BarItem(id: "\(index)", icon: "", name: "", value: "", level: .critical, stale: false,
+            BarItem(id: "\(index)", icon: "", name: "", value: "", level: .critical, stale: false, overLimit: true,
                     countdownResetsAt: reset)
         }
-        let tick = now.addingTimeInterval(60)
-        #expect(BarLayout.nextCountdownUpdate(items: items, now: now) == tick)
-        #expect(BarLayout.nextCountdownUpdate(items: items, now: tick) == early)
+        #expect(BarLayout.nextCountdownUpdate(items: items, now: now) == now.addingTimeInterval(30))
+        #expect(BarLayout.nextCountdownUpdate(items: items, now: now.addingTimeInterval(30)) == now.addingTimeInterval(60))
+        #expect(BarLayout.nextCountdownUpdate(items: items, now: now.addingTimeInterval(60)) == early)
+    }
+
+    /// Spec 046 FR-007, FR-008: the tick falls on the countdown's own minute
+    /// boundary, when the rounded-up minute count drops, and on the reset in
+    /// the final minute. Above a day the text shows whole hours, but the
+    /// minute tick still applies.
+    @Test(arguments: [
+        (TimeInterval(61), TimeInterval(1)),
+        (TimeInterval(60), TimeInterval(60)),
+        (TimeInterval(30), TimeInterval(30)),
+        (TimeInterval(2 * 3600 + 14 * 60), TimeInterval(60)),
+        (TimeInterval(3 * 86400 + 4 * 3600 + 30), TimeInterval(30))
+    ])
+    func ticksOnTheCountdownsMinuteBoundary(left: TimeInterval, tick: TimeInterval) {
+        let reset = Self.now.addingTimeInterval(left)
+        let item = BarItem(id: "a", icon: "", name: "", value: "", level: .critical, stale: false, overLimit: true,
+                           countdownResetsAt: reset)
+        #expect(BarLayout.nextCountdownUpdate(items: [item], now: Self.now) == Self.now.addingTimeInterval(tick))
+    }
+
+    /// Spec 046 FR-007, FR-008: with 61 seconds left the bar shows `2m` and
+    /// redraws one second later as `1m`, not a minute later, then at the
+    /// reset, without new usage data.
+    @Test func finalMinuteShowsOneMinuteFromItsStart() throws {
+        let reset = Self.now.addingTimeInterval(61)
+        let snapshot = Self.snapshot(five: 100, fiveResetsAt: reset)
+        var config = F.config()
+        config.showResetCountdown = true
+        let first = try #require(BarLayout.segments(snapshot: snapshot, configuration: config, now: Self.now).first)
+        #expect(first.value == "↻2m")
+        let tick = try #require(BarLayout.nextCountdownUpdate(items: [first], now: Self.now))
+        #expect(tick == Self.now.addingTimeInterval(1))
+        let last = try #require(BarLayout.segments(snapshot: snapshot, configuration: config, now: tick).first)
+        #expect(last.value == "↻1m")
+        #expect(BarLayout.nextCountdownUpdate(items: [last], now: tick) == reset)
     }
 
     @Test func realLimitWithLatestResetWinsEvenWhenCountdownIsOff() throws {

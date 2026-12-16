@@ -178,11 +178,12 @@ public enum BarLayout {
         return result
     }
 
-    /// Spec 046 FR-008: share one minute tick across visible countdowns.
-    /// A reset within the next minute redraws at the deadline.
+    /// Spec 046 FR-008: one shared minute tick across visible countdowns,
+    /// at the earliest instant one of them drops a minute, so a countdown
+    /// never shows a stale minute. In its final minute a countdown's tick
+    /// is its exact reset deadline. Nil without a visible countdown.
     public static func nextCountdownUpdate(items: [BarItem], now: Date) -> Date? {
-        guard let reset = items.compactMap(\.countdownResetsAt).filter({ $0 > now }).min() else { return nil }
-        return min(reset, now.addingTimeInterval(60))
+        items.compactMap(\.countdownResetsAt).compactMap { ResetCountdown.nextTick(resetsAt: $0, now: now) }.min()
     }
 
     /// A group member's share: its spend in the group's window as a percent

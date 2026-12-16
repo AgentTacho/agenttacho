@@ -7,8 +7,7 @@ struct ResetCountdown: Equatable, Sendable {
     let resetsAt: Date
 
     init?(resetsAt: Date, now: Date) {
-        let seconds = resetsAt.timeIntervalSince(now)
-        guard seconds > 0, let minutes = Int(exactly: ceil(seconds / 60)) else { return nil }
+        guard let minutes = Self.roundedMinutes(until: resetsAt, now: now) else { return nil }
 
         let units: [(count: Int, symbol: String, name: String)]
         if minutes >= 24 * 60 {
@@ -22,5 +21,23 @@ struct ResetCountdown: Equatable, Sendable {
             "\($0.count) \($0.name)\($0.count == 1 ? "" : "s")"
         }.joined(separator: " ")
         self.resetsAt = resetsAt
+    }
+
+    /// Spec 046 FR-008: the countdown's next minute tick, the instant its
+    /// rounded-up minute count (FR-007) drops. With 61 seconds left that is
+    /// one second later, when `2m` becomes `1m`; in the final minute it is
+    /// the reset itself. The tick stays on the countdown's own minute
+    /// boundaries above a day too, where the text shows whole hours. Nil
+    /// once the reset has passed.
+    static func nextTick(resetsAt: Date, now: Date) -> Date? {
+        guard let minutes = roundedMinutes(until: resetsAt, now: now) else { return nil }
+        return resetsAt.addingTimeInterval(-Double(minutes - 1) * 60)
+    }
+
+    /// The wait rounded up to whole minutes (FR-007); nil unless positive.
+    private static func roundedMinutes(until resetsAt: Date, now: Date) -> Int? {
+        let seconds = resetsAt.timeIntervalSince(now)
+        guard seconds > 0 else { return nil }
+        return Int(exactly: ceil(seconds / 60))
     }
 }
