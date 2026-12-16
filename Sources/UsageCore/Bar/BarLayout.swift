@@ -263,11 +263,10 @@ public enum BarLayout {
                                                snapshot: UsageSnapshot, showsMarker: Bool, direction: DisplayDirection,
                                                countdown: ResetCountdown?) -> BarItem {
         let window = headline.shown
-        guard let percent = window.percent else { return subscriptionPlaceholder(account, value: "--") }
         let level = headline.level
         let flags = markers(pace: window.pace, key: window.burnKey, snapshot: snapshot, level: level.level, stale: stale,
                             enabled: showsMarker)
-        let directed = DirectedPercent(usedPercent: percent, direction: direction)
+        let directed = DirectedPercent(usedPercent: headline.percent, direction: direction)
         let tag = headline.tag(showingCountdown: countdown != nil)
         return BarItem(id: account.id, icon: account.icon, name: account.displayName, value: countdown?.text ?? directed.text,
                        level: level.level, stale: stale, runOutMarker: flags.runOut, burnsFast: flags.fast,

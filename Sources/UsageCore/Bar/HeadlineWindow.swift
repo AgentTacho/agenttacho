@@ -11,9 +11,10 @@ public struct ResolvedHeadline: Equatable, Sendable {
     /// True for the default window: the Claude default of spec 040 FR-009
     /// or the longest effective Codex window (FR-005).
     public let isDefault: Bool
-    /// The rounded percent at the snapshot time; nil without values (no
-    /// status, or no Claude plan window, spec 040 FR-009), which shows "--"
-    /// (FR-007).
+    /// The rounded percent at the snapshot time; nil only for a window
+    /// resolved without values (no status, or no Claude plan window, spec
+    /// 040 FR-009), which can be a `SubscriptionHeadline`'s preferred window
+    /// but never its shown window (see `SubscriptionHeadline.percent`).
     public let percent: Int?
     /// The window's pace, for the `↗` marker (spec 011 FR-012); nil without
     /// a percent.
@@ -75,6 +76,11 @@ public struct HeadlineHeader: Equatable, Sendable {
 public struct SubscriptionHeadline: Equatable, Sendable {
     public let preferred: ResolvedHeadline
     public let shown: ResolvedHeadline
+    /// The shown window's rounded percent at the snapshot time, which the
+    /// bar entry and the section header draw (spec 046 FR-004). Not
+    /// optional like `shown.percent`: the shown window is always one of the
+    /// account's windows, which carry values.
+    public let percent: Int
     public let level: LevelDecision
     public let isOverride: Bool
     public let shownCodexIndex: Int?
@@ -98,8 +104,7 @@ public struct SubscriptionHeadline: Equatable, Sendable {
         isOverride ? "Showing \(shown.rowName) due to usage" : nil
     }
 
-    public func header(direction: DisplayDirection, showResetCountdown: Bool = false, now: Date? = nil) -> HeadlineHeader? {
-        guard let percent = shown.percent else { return nil }
+    public func header(direction: DisplayDirection, showResetCountdown: Bool = false, now: Date? = nil) -> HeadlineHeader {
         let directed = DirectedPercent(usedPercent: percent, direction: direction)
         let hasCountdown = now.flatMap { countdown(enabled: showResetCountdown, now: $0) } != nil
         return HeadlineHeader(tag: tag(showingCountdown: hasCountdown), value: directed.text, level: level.level,
@@ -161,7 +166,8 @@ public enum HeadlineWindow {
         guard let index = shownIndex(candidates, preferred: preferredIndex, now: now) else { return nil }
         let window = windows[index]
         let shown = resolveClaude(window, fallback: status.defaultWindow, status: status, accountId: accountId, now: now)
-        return SubscriptionHeadline(preferred: preferred, shown: shown, level: candidates[index].level,
+        return SubscriptionHeadline(preferred: preferred, shown: shown,
+                                    percent: PercentFormatter.rounded(window.utilizationPercent), level: candidates[index].level,
                                     isOverride: index != preferredIndex, shownCodexIndex: nil,
                                     resetsAt: window.resetsAt, windowTag: tag(claude: window))
     }
@@ -183,7 +189,8 @@ public enum HeadlineWindow {
         }
         guard let index = shownIndex(candidates, preferred: preferredIndex, now: now) else { return nil }
         let shown = resolveCodex(windows[index], fallback: fallback, entry: entry, accountId: accountId, now: now)
-        return SubscriptionHeadline(preferred: preferred, shown: shown, level: candidates[index].level,
+        return SubscriptionHeadline(preferred: preferred, shown: shown,
+                                    percent: PercentFormatter.rounded(windows[index].usedPercent), level: candidates[index].level,
                                     isOverride: index != preferredIndex, shownCodexIndex: index,
                                     resetsAt: windows[index].resetsAt, windowTag: tag(codexName: windows[index].name))
     }

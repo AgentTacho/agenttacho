@@ -657,8 +657,8 @@ import Testing
         #expect(result.preferred.claudeWindow == .sevenDay)
         #expect(result.shown.claudeWindow == .fiveHour)
         #expect(result.isOverride)
-        #expect(result.header(direction: .remaining)?.tag == "5h")
-        #expect(result.header(direction: .remaining)?.value == "15%")
+        #expect(result.header(direction: .remaining).tag == "5h")
+        #expect(result.header(direction: .remaining).value == "15%")
         #expect(result.overrideNote == "Showing 5-hour due to usage")
     }
 
@@ -686,6 +686,7 @@ import Testing
         let result = try #require(HeadlineWindow.codexPresentation(accountId: "a", entry: entry, choice: .codexWindow("5-hour"),
                                                                    thresholds: [], now: F.now))
         #expect(result.shown.percent == 55)
+        #expect(result.percent == 55)
         #expect(result.shownCodexIndex == 0)
         #expect(!result.isOverride)
     }

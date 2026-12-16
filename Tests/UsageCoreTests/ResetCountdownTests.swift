@@ -222,8 +222,8 @@ import Testing
         #expect(before.tag == "7d")
         #expect(before.value == "↻1m")
         let header = shown.header(direction: .used, showResetCountdown: true, now: now)
-        #expect(header?.tag == before.tag)
-        #expect(header?.value == "100%")
+        #expect(header.tag == before.tag)
+        #expect(header.value == "100%")
         #expect(BarLayout.nextCountdownUpdate(items: [before], now: now) == reset)
 
         let after = try #require(BarLayout.segments(snapshot: snapshot, configuration: config, now: reset).first)
