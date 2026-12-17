@@ -3,13 +3,16 @@ import SQLite3
 
 /// `UsageSource` over OpenCode's local database (spec 006 FR-001 to FR-010,
 /// research R6). Reads `<dataDir>/opencode.db` read-only for the default
-/// data directory and every configured extra one.
+/// data directory and every configured extra one. Each database is read in
+/// its own layout, v1 or 2.x, detected per database with the table-kind
+/// check (spec 047 FR-001).
 ///
 /// Each completed assistant message is one record, keyed by message id, so a
 /// later update replaces its record (FR-009). After the first read only rows
-/// with a newer `time_updated` are read (FR-004). A busy, locked or
-/// unreadable database never throws: its previous records are kept and
-/// reported stale (FR-005).
+/// with a newer `time_updated` are read, except tracked rows without a
+/// completion time, which are re-selected until they complete (FR-004). A
+/// busy, locked or unreadable database never throws: its previous records
+/// are kept and reported stale (FR-005).
 public actor OpenCodeSource: WindowSensitiveSource {
     public static let sourceName = "opencode"
     public nonisolated let name = OpenCodeSource.sourceName
@@ -26,6 +29,10 @@ public actor OpenCodeSource: WindowSensitiveSource {
         var raw: RawUsageRecord
         var line: String
         var record: UsageRecord
+        /// The row's `time_updated` (ms since 1970): the deletion proxy
+        /// only prunes records whose row its live-id query covered
+        /// (spec 047 FR-004).
+        var rowTimeUpdated: Int64
         /// Set when a condition sat out or timed out while the record was
         /// attributed: the next refresh attributes it again, once more
         /// unless the time-out happened on this message (spec 038 FR-007,
@@ -41,6 +48,14 @@ public actor OpenCodeSource: WindowSensitiveSource {
         var watermark: Int64 = 0
         var idsAtWatermark: Set<String> = []
         var messages: [String: StoredMessage] = [:]
+        /// The layout detected at the last read (spec 047 FR-003): nil
+        /// before the first read; a change between reads resets the whole
+        /// state, so the database is read as new.
+        var layout: Layout?
+        /// Message ids of rows seen without a completion time: re-selected
+        /// by id on every later refresh, whatever the watermark, until the
+        /// row completes or disappears (spec 047 FR-004).
+        var incompleteIds: Set<String> = []
         /// Size and modification date of the database and its `-wal` file
         /// at the last read of a wildcard match; an unchanged match is not
         /// opened again (spec 035 FR-005).
@@ -310,17 +325,66 @@ public actor OpenCodeSource: WindowSensitiveSource {
                 // updated before the window start hold no usage inside it:
                 // the first read covers the window (with a margin), not the
                 // whole history. Records outside the window are pruned below.
-                let readFrom = max(state.watermark, windowStartMs - Self.readMarginMilliseconds)
-                let read = try Self.readRows(path: dbPath, from: readFrom,
-                                             liveSince: state.messages.isEmpty ? nil : windowStartMs)
+                // The live-id query covers the same band the rows query
+                // re-reads (window start minus the re-read margin), so a
+                // record whose row was last updated inside that band is
+                // provably deleted when it is absent from the result
+                // (spec 047 FR-003); a record below the band keeps
+                // counting, because its absence there proves nothing
+                // (spec 047 FR-004).
+                let liveSinceMs = state.messages.isEmpty ? nil : windowStartMs - Self.readMarginMilliseconds
+                let read = try Self.readRows(path: dbPath, previousLayout: state.layout, watermark: state.watermark,
+                                             windowStartMs: windowStartMs, liveSince: liveSinceMs,
+                                             incompleteIds: state.incompleteIds)
+                if read.layoutChanged {
+                    // spec 047 FR-003: the database changed its layout since its
+                    // last read: the whole state resets and it is read as
+                    // new, so an in-place upgrade that rewrites ids or
+                    // `time_updated` values loses nothing a first read
+                    // would find.
+                    state = DatabaseState()
+                    log?.append(source: name, message: "\(dbPath): layout changed to \(read.layout == .v1 ? "v1" : "2.x"), state reset, read as new", level: .info)
+                }
+                state.layout = read.layout
+                // The ids the incomplete query actually looked for: after a
+                // layout reset it looked for none, so the subtraction below
+                // cannot evict ids the new layout's rows just added (spec 047
+                // FR-003, FR-004).
+                let queriedIncomplete = state.incompleteIds
                 // Messages deleted in OpenCode (for example with their
-                // session) stop counting ("Harness removed" edge case).
-                if let live = read.liveIds {
-                    state.messages = state.messages.filter { live.contains($0.key) }
+                // session) stop counting ("Harness removed" edge case). A
+                // record whose row was last updated before `liveSince` was
+                // never in the live query's range, so its absence there
+                // proves nothing: a message that completed without a
+                // `time_updated` bump keeps counting (spec 047 FR-004).
+                if let live = read.liveIds, let coveredFrom = liveSinceMs {
+                    state.messages = state.messages.filter { live.contains($0.key) || $0.value.rowTimeUpdated < coveredFrom }
+                }
+                // A row is the truth: a record is stored for a completed
+                // assistant message, dropped for anything else, and an
+                // incomplete row joins the re-examined ids (spec 047 FR-004).
+                func store(_ row: Row) {
+                    switch Self.parse(row, layout: read.layout) {
+                    case .record(let raw):
+                        let tracked = attributor.tracking(retry: false) {
+                            makeRecord(raw, line: row.data, location: location.directory, attributor: attributor, pricer: pricer)
+                        }
+                        state.messages[row.id] = StoredMessage(raw: raw, line: row.data, record: tracked.result,
+                                                               rowTimeUpdated: row.timeUpdated, reattribute: tracked.reattribute)
+                        state.incompleteIds.remove(row.id)
+                    case .incomplete:
+                        state.messages[row.id] = nil
+                        state.incompleteIds.insert(row.id)
+                    case .notUsage:
+                        state.messages[row.id] = nil
+                        state.incompleteIds.remove(row.id)
+                    }
                 }
                 var rowCount = 0
+                var processed = Set<String>()
                 for row in read.rows {
                     if row.timeUpdated == state.watermark && state.idsAtWatermark.contains(row.id) { continue }
+                    processed.insert(row.id)
                     rowCount += 1
                     if row.timeUpdated > state.watermark {
                         state.watermark = row.timeUpdated
@@ -328,26 +392,22 @@ public actor OpenCodeSource: WindowSensitiveSource {
                     } else if row.timeUpdated == state.watermark {
                         state.idsAtWatermark.insert(row.id)
                     }
-                    guard let raw = Self.parse(row) else {
-                        state.messages[row.id] = nil
-                        continue
-                    }
-                    let tracked = attributor.tracking(retry: false) {
-                        makeRecord(raw, line: row.data, location: location.directory, attributor: attributor, pricer: pricer)
-                    }
-                    state.messages[row.id] = StoredMessage(raw: raw, line: row.data, record: tracked.result,
-                                                           reattribute: tracked.reattribute)
+                    store(row)
                 }
+                // spec 047 FR-004: the tracked ids are re-examined whatever the
+                // watermark, so counting never depends on a `time_updated`
+                // bump on completion. A row already processed above is not
+                // handled twice.
+                for row in read.incompleteRows where !processed.contains(row.id) {
+                    rowCount += 1
+                    store(row)
+                }
+                // A deleted incomplete row leaves the set (spec 047 FR-004).
+                let foundIncomplete = Set(read.incompleteRows.map(\.id))
+                state.incompleteIds.subtract(queriedIncomplete.subtracting(foundIncomplete))
                 rowsRead += rowCount
                 state.messages = state.messages.filter { $0.value.raw.timestamp >= window.start }
                 log?.append(source: name, message: "\(dbPath): \(state.messages.count) record(s) in window, \(rowCount) row(s) read", level: .info)
-                state.stamp = stamp
-            } catch let unsupported as OpenCode2Database where unsupported.messageCount == 0 {
-                // Issue #15: an OpenCode 2.x database without messages
-                // holds no usage yet, so it is not a failed read. One with
-                // messages takes the failed read path below.
-                state.messages = state.messages.filter { $0.value.raw.timestamp >= window.start }
-                log?.append(source: name, message: "\(dbPath): skipped, OpenCode 2.x database, nothing to read yet")
                 state.stamp = stamp
             } catch {
                 // FR-005: keep the previous records, marked stale.
@@ -404,8 +464,14 @@ public actor OpenCodeSource: WindowSensitiveSource {
         let sessionDirectory: String?
     }
 
-    /// The fields used from `message.data` (contracts/harness-formats.md).
-    /// Every field is optional so unknown shapes skip the row, not the read.
+    /// The fields used from a message row's `data`
+    /// (contracts/harness-formats.md, contracts/opencode-2x-database.md).
+    /// Every field is optional so unknown shapes skip the row, not the
+    /// read. The 2.x layout carries the model id and provider hint nested
+    /// in `model` instead of the flat v1 keys, and its rows have no `role`
+    /// key: real 2.x assistant rows are selected by `session_message.type`
+    /// alone (spec 047 FR-002, FR-008), so `parse` applies the role gate
+    /// to v1 rows only.
     private struct MessageData: Decodable {
         struct Path: Decodable { let cwd: String? }
         struct Time: Decodable { let completed: Double? }
@@ -416,21 +482,47 @@ public actor OpenCodeSource: WindowSensitiveSource {
             let reasoning: Double?
             let cache: Cache?
         }
+        struct Model: Decodable {
+            let id: String?
+            let providerID: String?
+        }
         let role: String?
         let providerID: String?
         let modelID: String?
+        let model: Model?
         let path: Path?
         let time: Time?
         let tokens: Tokens?
     }
 
-    /// One record for a completed assistant message with tokens, nil for
-    /// anything else (FR-009). OpenCode's `cost` is ignored (FR-019).
-    static func parse(_ row: Row) -> RawUsageRecord? {
-        guard let message = try? JSONDecoder().decode(MessageData.self, from: Data(row.data.utf8)),
-              message.role == "assistant",
-              let completed = message.time?.completed,
-              let tokens = message.tokens else { return nil }
+    /// What a selected row holds (spec 047 FR-002, FR-004, FR-008).
+    enum ParsedRow {
+        /// A completed assistant message: exactly one usage record
+        /// (spec 047 FR-002, spec 006 FR-009).
+        case record(RawUsageRecord)
+        /// An assistant message without a completion time: no record, and
+        /// its id is re-examined on every later refresh until the row
+        /// completes (spec 047 FR-004).
+        case incomplete
+        /// Anything else: no record and no re-examination (spec 047 FR-008).
+        case notUsage
+    }
+
+    /// One record for a completed assistant message with tokens, nothing
+    /// for other rows, and `incomplete` for an assistant row without a
+    /// completion time (spec 047 FR-004). In a v1 database the rows of
+    /// every role are selected, so the JSON `role` picks the assistants
+    /// (spec 006 FR-009); a 2.x database selects its assistant rows with
+    /// `session_message.type` (spec 047 FR-008), and real 2.x `data` has
+    /// no `role` key to confirm, so the gate does not apply to it. The
+    /// model and provider hint come from the nested `model` object of a
+    /// 2.x row or the flat v1 keys (spec 047 FR-002). OpenCode's `cost`
+    /// is ignored (FR-019).
+    static func parse(_ row: Row, layout: Layout) -> ParsedRow {
+        guard let message = try? JSONDecoder().decode(MessageData.self, from: Data(row.data.utf8)) else { return .notUsage }
+        if layout == .v1, message.role != "assistant" { return .notUsage }
+        guard let completed = message.time?.completed else { return .incomplete }
+        guard let tokens = message.tokens else { return .notUsage }
         // `Int(Double)` traps outside Int's range: a corrupt value is clamped,
         // so one bad row cannot crash every refresh.
         func count(_ value: Double?) -> Int {
@@ -442,16 +534,16 @@ public actor OpenCodeSource: WindowSensitiveSource {
         let reasoning = count(tokens.reasoning)
         let cacheRead = count(tokens.cache?.read)
         let cacheWrite = count(tokens.cache?.write)
-        guard input + output + reasoning + cacheRead + cacheWrite > 0 else { return nil }
+        guard input + output + reasoning + cacheRead + cacheWrite > 0 else { return .notUsage }
         let cwd = message.path?.cwd.flatMap { $0.isEmpty ? nil : $0 } ?? row.sessionDirectory
         // Reasoning is reported apart from output: priced as output (FR-020)
         // and kept for display (FR-008b). Cache writes are 5-minute writes (FR-020b).
-        return RawUsageRecord(messageId: row.id, timestamp: Date(timeIntervalSince1970: completed / 1000),
-                              model: message.modelID ?? "", requestId: "",
-                              inputTokens: input, outputTokens: output + reasoning,
-                              cacheWrite5mTokens: cacheWrite, cacheWrite1hTokens: 0, cacheReadTokens: cacheRead,
-                              cwd: cwd, harness: .openCode, providerHint: message.providerID,
-                              reasoningTokens: reasoning, sessionId: row.sessionId)
+        return .record(RawUsageRecord(messageId: row.id, timestamp: Date(timeIntervalSince1970: completed / 1000),
+                                      model: message.model?.id ?? message.modelID ?? "", requestId: "",
+                                      inputTokens: input, outputTokens: output + reasoning,
+                                      cacheWrite5mTokens: cacheWrite, cacheWrite1hTokens: 0, cacheReadTokens: cacheRead,
+                                      cwd: cwd, harness: .openCode, providerHint: message.model?.providerID ?? message.providerID,
+                                      reasoningTokens: reasoning, sessionId: row.sessionId))
     }
 
     // MARK: - SQLite (read-only)
@@ -478,23 +570,87 @@ public actor OpenCodeSource: WindowSensitiveSource {
         return header[header.startIndex + 18] == 2 && header[header.startIndex + 19] == 2
     }
 
+    /// Whether the database path is a regular file. A special file in its
+    /// place (a FIFO planted in a copied sandbox, a device) is never
+    /// opened: opening a FIFO without a writer blocks forever, and no
+    /// timeout in the refresh would recover, so the read fails instead
+    /// and the source follows the stale-on-error rules (spec 006 FR-005).
+    /// `stat` follows symlinks, so a link to a regular file still reads.
+    static func isRegularDatabaseFile(_ path: String) -> Bool {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return false }
+        return (info.st_mode & S_IFMT) == S_IFREG
+    }
+
     struct SQLiteError: Error, CustomStringConvertible {
         let code: Int32
         let message: String
         var description: String { "\(message) (SQLite code \(code))" }
     }
 
-    /// Rows with `time_updated >= watermark`, oldest first, and, when
-    /// `liveSince` is set, the ids of all messages updated since then (to
-    /// notice deleted rows). Opens the database read-only with a short busy
-    /// timeout and never writes to it. An OpenCode 2.x database throws
-    /// `OpenCode2Database` with its message count (issue #15).
+    /// The layout of an OpenCode database (spec 047 FR-001): a
+    /// per-database property, detected from table kinds at every read. The
+    /// v1 check runs first, so a database holding both layouts' ordinary
+    /// tables reads as v1.
+    enum Layout: Equatable {
+        /// `message` and `session` are ordinary tables.
+        case v1
+        /// `message` is absent, `session_v2` and `session_message` are
+        /// ordinary tables (contracts/opencode-2x-database.md).
+        case twoX
+    }
+
+    /// What one read of a database returned.
+    struct ReadResult {
+        /// The layout the read used (spec 047 FR-001).
+        let layout: Layout
+        /// True when the layout differs from the previous read's (spec 047 FR-003):
+        /// the caller resets the per-database state, so the database is
+        /// read as new.
+        let layoutChanged: Bool
+        let rows: [Row]
+        let liveIds: Set<String>?
+        /// Rows of the tracked incomplete ids that still exist (spec 047 FR-004):
+        /// returned beside `rows`, including ids `rows` also holds, because
+        /// only the caller knows which of those it truly processed.
+        let incompleteRows: [Row]
+    }
+
+    /// Reads with a fixed `from` watermark and no layout memory: a test
+    /// seam for the hardening tests, which check refusals and row shapes,
+    /// not incremental state.
+    static func readRows(path: String, from watermark: Int64, liveSince: Int64?,
+                         connectionHook: ((OpaquePointer) throws -> Void)? = nil) throws -> ReadResult {
+        try readRows(path: path, previousLayout: nil, watermark: watermark, windowStartMs: 0,
+                     liveSince: liveSince, incompleteIds: [], connectionHook: connectionHook)
+    }
+
+    /// Rows with `time_updated` at or past the watermark, oldest first,
+    /// and, when `liveSince` is set, the ids of all messages updated since
+    /// then (to notice deleted rows). The rows of `incompleteIds` that
+    /// still exist are re-selected by id, whatever the watermark, and
+    /// returned in `incompleteRows` (spec 047 FR-004): counting must not depend on
+    /// the harness bumping `time_updated` when a message completes. Opens
+    /// the database read-only with a short busy timeout and never writes
+    /// to it. The layout (spec 047 FR-001) is detected per database: v1
+    /// rows come from `message` joined to `session`, 2.x rows of type
+    /// `assistant` from `session_message` joined to `session_v2` (spec 047
+    /// FR-002, FR-008); `session_part` is never read (spec 047 FR-008).
+    /// An empty 2.x database reads zero rows like an empty v1 one
+    /// (spec 047 FR-005).
+    ///
+    /// When the detected layout differs from `previousLayout` (spec 047 FR-003),
+    /// the read starts from scratch: the watermark is ignored (the rows
+    /// are selected as on a first read, from `windowStartMs` minus the
+    /// re-read margin), `liveSince` is dropped and `incompleteIds` is not
+    /// re-selected, so the caller's reset loses nothing a first read would
+    /// find.
     ///
     /// Hardened for untrusted files (spec 015 FR-008, research R4): with
     /// `trusted_schema=OFF`, views, generated columns, defaults and CHECK
     /// constraints in the file cannot call functions that are not marked
-    /// innocuous (SQLite refuses with "unsafe use of"), and `message` and
-    /// `session` must be ordinary tables, not views or virtual tables. All
+    /// innocuous (SQLite refuses with "unsafe use of"), and the layout's
+    /// tables must be ordinary tables, not views or virtual tables. All
     /// virtual table modules are removed from the connection first, so no
     /// virtual table in the file can run module code on the file's data,
     /// not even while the table check lists the schema; AgentTacho's
@@ -503,8 +659,25 @@ public actor OpenCodeSource: WindowSensitiveSource {
     /// mainly guards writes, which the read-only connection already
     /// excludes. `connectionHook` runs right after opening, before the
     /// hardening; it is a test seam and `nil` in production.
-    static func readRows(path: String, from watermark: Int64, liveSince: Int64?,
-                         connectionHook: ((OpaquePointer) throws -> Void)? = nil) throws -> (rows: [Row], liveIds: Set<String>?) {
+    static func readRows(path: String, previousLayout: Layout?, watermark: Int64, windowStartMs: Int64,
+                         liveSince: Int64?, incompleteIds: Set<String> = [],
+                         connectionHook: ((OpaquePointer) throws -> Void)? = nil) throws -> ReadResult {
+        // A special file must be refused before anything opens it: the
+        // plain `open` behind `FileHandle` blocks forever on a FIFO with
+        // no writer (spec 006 FR-005's failed-read path applies instead).
+        // SQLite opens the `-wal` and `-shm` siblings of a WAL-format
+        // database itself, and the `-journal` sibling of a rollback-journal
+        // one when it detects a hot journal, so a special file planted
+        // there hangs the read the same way and is refused before any
+        // open, too.
+        guard isRegularDatabaseFile(path) else {
+            throw SQLiteError(code: SQLITE_CANTOPEN, message: "not a regular file: \(path)")
+        }
+        for sibling in [path + "-wal", path + "-shm", path + "-journal"] {
+            guard !FileManager.default.fileExists(atPath: sibling) || isRegularDatabaseFile(sibling) else {
+                throw SQLiteError(code: SQLITE_CANTOPEN, message: "not a regular file: \(sibling)")
+            }
+        }
         var db: OpaquePointer?
         let openCode = sqlite3_open_v2(openTarget(path: path), &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil)
         defer { sqlite3_close_v2(db) }
@@ -517,36 +690,100 @@ public actor OpenCodeSource: WindowSensitiveSource {
         guard dropCode == SQLITE_OK else { throw SQLiteError(code: dropCode, message: String(cString: sqlite3_errmsg(db))) }
         try exec(db, "PRAGMA trusted_schema=OFF")
 
-        let sql = """
-        SELECT m.id, m.session_id, m.time_updated, m.data, s.directory
-        FROM message m LEFT JOIN session s ON s.id = m.session_id
-        WHERE m.time_updated >= ?1
-        ORDER BY m.time_updated
-        """
         // One read transaction, so the table check and both queries see the
         // same snapshot and schema.
         try exec(db, "BEGIN")
         defer { _ = sqlite3_exec(db, "COMMIT", nil, nil, nil) }
-        do {
-            try requireTables(db, ["message", "session"])
-        } catch {
-            // An OpenCode 2.x database is reported apart (issue #15); any
-            // other schema keeps the table check's error.
-            guard let count = try openCode2MessageCount(db) else { throw error }
-            throw OpenCode2Database(messageCount: count)
+        let layout = try detectLayout(db)
+        // spec 047 FR-003: a database whose layout changed since its last read is
+        // read as new, so its watermark must not hold rows back.
+        let layoutChanged = previousLayout != nil && previousLayout != layout
+        let readFrom = max(layoutChanged ? 0 : watermark, windowStartMs - readMarginMilliseconds)
+        // spec 047 FR-002, FR-008: both layouts share the row shape; 2.x
+        // selects only `assistant` rows and joins `session_v2` for the
+        // session folder. The column list, join and type filter are shared
+        // by the rows query and the incomplete re-selection below, so the
+        // two cannot drift apart.
+        let rowColumns = "SELECT m.id, m.session_id, m.time_updated, m.data, s.directory "
+        let rowFrom: String
+        let rowWhere: String
+        let liveSql: String
+        switch layout {
+        case .v1:
+            rowFrom = "FROM message m LEFT JOIN session s ON s.id = m.session_id "
+            rowWhere = "WHERE "
+            liveSql = "SELECT id FROM message WHERE time_updated >= ?1"
+        case .twoX:
+            rowFrom = "FROM session_message m LEFT JOIN session_v2 s ON s.id = m.session_id "
+            rowWhere = "WHERE m.type = 'assistant' AND "
+            liveSql = "SELECT id FROM session_message WHERE type = 'assistant' AND time_updated >= ?1"
+        }
+        let rowsSql = rowColumns + rowFrom + rowWhere + "m.time_updated >= ?1 ORDER BY m.time_updated"
+        // The row mapping shared by both queries: column 3 is `data`,
+        // column 4 the session directory.
+        func makeRow(_ stmt: OpaquePointer?) -> Row? {
+            guard let id = text(stmt, 0), let data = text(stmt, 3) else { return nil }
+            return Row(id: id, sessionId: text(stmt, 1) ?? "", timeUpdated: sqlite3_column_int64(stmt, 2),
+                       data: data, sessionDirectory: text(stmt, 4))
         }
         var rows: [Row] = []
-        try query(db, sql, bind: watermark) { stmt in
-            guard let id = text(stmt, 0), let data = text(stmt, 3) else { return }
-            rows.append(Row(id: id, sessionId: text(stmt, 1) ?? "", timeUpdated: sqlite3_column_int64(stmt, 2),
-                            data: data, sessionDirectory: text(stmt, 4)))
+        try forEachRow(db, rowsSql, bind: { try bindInt($0, 1, readFrom) }) { stmt in
+            if let row = makeRow(stmt) { rows.append(row) }
         }
-        guard let liveSince else { return (rows, nil) }
+        // spec 047 FR-004: the incomplete ids are re-selected by id, whatever the
+        // watermark, so counting never depends on the harness bumping
+        // `time_updated` when a message completes. A layout change reads as
+        // new: the tracked ids belong to the old layout. The ids are read
+        // in chunks so their number is not capped by SQLite's parameter
+        // limit.
+        var incompleteRows: [Row] = []
+        if !layoutChanged && !incompleteIds.isEmpty {
+            let sortedIds = incompleteIds.sorted()
+            let chunkSize = 500
+            var start = sortedIds.startIndex
+            while start < sortedIds.endIndex {
+                let end = min(start + chunkSize, sortedIds.endIndex)
+                let chunk = Array(sortedIds[start..<end])
+                let placeholders = chunk.indices.map { "?\($0 + 1)" }.joined(separator: ", ")
+                let sql = rowColumns + rowFrom + rowWhere + "m.id IN (\(placeholders)) ORDER BY m.time_updated"
+                try forEachRow(db, sql, bind: { stmt in
+                    for (i, id) in chunk.enumerated() { try bindText(stmt, Int32(i + 1), id) }
+                }) { stmt in
+                    if let row = makeRow(stmt) { incompleteRows.append(row) }
+                }
+                start = end
+            }
+        }
+        // A layout change reads as new: nothing of the old state is kept,
+        // so there is nothing whose deletion would need noticing (spec 047 FR-003).
+        guard let effectiveLiveSince = layoutChanged ? nil : liveSince else {
+            return ReadResult(layout: layout, layoutChanged: layoutChanged, rows: rows, liveIds: nil, incompleteRows: incompleteRows)
+        }
         var live = Set<String>()
-        try query(db, "SELECT id FROM message WHERE time_updated >= ?1", bind: liveSince) { stmt in
+        try forEachRow(db, liveSql, bind: { try bindInt($0, 1, effectiveLiveSince) }) { stmt in
             if let id = text(stmt, 0) { live.insert(id) }
         }
-        return (rows, live)
+        return ReadResult(layout: layout, layoutChanged: layoutChanged, rows: rows, liveIds: live, incompleteRows: incompleteRows)
+    }
+
+    /// Detects the layout (spec 047 FR-001): v1 when `message` and
+    /// `session` are ordinary tables, checked first, so a database holding
+    /// both layouts' tables reads as v1; 2.x when `message` is absent and
+    /// `session_v2` and `session_message` are ordinary tables. A schema
+    /// that is neither shape keeps the v1 table check's error, while a
+    /// 2.x-shaped schema whose `session_message` fails the check reports
+    /// that table's error (spec 015 FR-008, spec 006 FR-005), and
+    /// `session_part` is never read (spec 047 FR-008).
+    private static func detectLayout(_ db: OpaquePointer) throws -> Layout {
+        do {
+            try requireTables(db, ["message", "session"])
+            return .v1
+        } catch {
+            let kinds = try tableKinds(db)
+            guard kinds["message"] == nil, kinds["session_v2"] == "table" else { throw error }
+            try requireTables(db, ["session_message"])
+            return .twoX
+        }
     }
 
     /// Throws unless every name in `names` is an ordinary table of the main
@@ -567,39 +804,19 @@ public actor OpenCodeSource: WindowSensitiveSource {
 
     /// The kind (`table`, `view`, `virtual`, `shadow`) of every table of the
     /// main schema, keyed by its lowercased name, from SQLite's parsed
-    /// schema (spec 015 FR-008).
+    /// schema (spec 015 FR-008). The `PRAGMA table_list` statement form is
+    /// used because the table-valued function of the same name is shadowed
+    /// by an ordinary table named `pragma_table_list` in an untrusted file,
+    /// which would control this result and let views pass as tables; a
+    /// statement form cannot be shadowed.
     private static func tableKinds(_ db: OpaquePointer) throws -> [String: String] {
         var kinds: [String: String] = [:]
-        try query(db, "SELECT lower(name), type FROM pragma_table_list WHERE schema = 'main'", bind: nil) { stmt in
-            if let name = text(stmt, 0), let type = text(stmt, 1) { kinds[name] = type }
+        try forEachRow(db, "PRAGMA table_list") { stmt in
+            // Columns: schema, name, type.
+            guard text(stmt, 0) == "main", let name = text(stmt, 1), let type = text(stmt, 2) else { return }
+            kinds[name.lowercased()] = type
         }
         return kinds
-    }
-
-    /// An OpenCode 2.x database (issue #15), which keeps sessions in
-    /// `session_v2` and messages in `session_message` and has no `message`
-    /// table. AgentTacho does not read it yet.
-    struct OpenCode2Database: Error, CustomStringConvertible {
-        let messageCount: Int
-        var description: String { "OpenCode 2.x database not supported yet, \(messageCount) message(s) not counted" }
-    }
-
-    /// The number of `session_message` rows when the database is an
-    /// OpenCode 2.x one (issue #15): `message` is absent and `session_v2`
-    /// is an ordinary table. Nil for any other database. `session_message`
-    /// must pass the same table check as `message` (spec 015 FR-008) before
-    /// its rows are counted, so a missing one, a view or a virtual table
-    /// throws: such a file is not one OpenCode writes, and reporting it as
-    /// empty would hide usage.
-    private static func openCode2MessageCount(_ db: OpaquePointer) throws -> Int? {
-        let kinds = try tableKinds(db)
-        guard kinds["message"] == nil, kinds["session_v2"] == "table" else { return nil }
-        try requireTables(db, ["session_message"])
-        var count = 0
-        try query(db, "SELECT count(*) FROM session_message", bind: nil) { stmt in
-            count = Int(sqlite3_column_int64(stmt, 0))
-        }
-        return count
     }
 
     private static func text(_ stmt: OpaquePointer?, _ column: Int32) -> String? {
@@ -612,23 +829,46 @@ public actor OpenCodeSource: WindowSensitiveSource {
         guard code == SQLITE_OK else { throw SQLiteError(code: code, message: String(cString: sqlite3_errmsg(db))) }
     }
 
-    /// Prepares `sql` with one integer parameter (none when `value` is
-    /// nil), calls `row` per result row, and finalizes the statement.
-    private static func query(_ db: OpaquePointer, _ sql: String, bind value: Int64?, row: (OpaquePointer?) -> Void) throws {
+    /// Prepares `sql`, binds with `bind`, calls `row` per result row and
+    /// finalizes the statement. A failed prepare, bind or step throws the
+    /// SQLite error, so a bind failure cannot silently leave a parameter
+    /// unbound and read wrong rows.
+    private static func forEachRow(_ db: OpaquePointer, _ sql: String,
+                                   bind: (OpaquePointer?) throws -> Void = { _ in },
+                                   row: (OpaquePointer?) throws -> Void) throws {
         var stmt: OpaquePointer?
         let prepareCode = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
         defer { sqlite3_finalize(stmt) }
-        guard prepareCode == SQLITE_OK else {
+        guard prepareCode == SQLITE_OK, let stmt else {
             throw SQLiteError(code: prepareCode, message: String(cString: sqlite3_errmsg(db)))
         }
-        if let value { sqlite3_bind_int64(stmt, 1, value) }
+        try bind(stmt)
         while true {
             let step = sqlite3_step(stmt)
             if step == SQLITE_DONE { return }
             guard step == SQLITE_ROW else {
                 throw SQLiteError(code: step, message: String(cString: sqlite3_errmsg(db)))
             }
-            row(stmt)
+            try row(stmt)
+        }
+    }
+
+    /// Binds `value` to parameter `index`, throwing the SQLite error when
+    /// the bind fails instead of leaving the parameter unbound.
+    private static func bindInt(_ stmt: OpaquePointer?, _ index: Int32, _ value: Int64) throws {
+        let code = sqlite3_bind_int64(stmt, index, value)
+        guard code == SQLITE_OK else {
+            throw SQLiteError(code: code, message: String(cString: sqlite3_errmsg(sqlite3_db_handle(stmt))))
+        }
+    }
+
+    /// `bindInt`'s text counterpart; the string is copied by SQLite
+    /// (`transient`), so it may be released right after the call.
+    private static func bindText(_ stmt: OpaquePointer?, _ index: Int32, _ value: String) throws {
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        let code = sqlite3_bind_text(stmt, index, value, -1, transient)
+        guard code == SQLITE_OK else {
+            throw SQLiteError(code: code, message: String(cString: sqlite3_errmsg(sqlite3_db_handle(stmt))))
         }
     }
 }
