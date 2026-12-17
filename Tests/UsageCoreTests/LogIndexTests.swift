@@ -560,6 +560,7 @@ extension FileHandle {
         let logLines = try String(contentsOf: logURL, encoding: .utf8).split(separator: "\n")
         let fallback = logLines.filter { $0.contains("project fallback") }
         #expect(fallback.count == 1)
+        #expect(fallback.first?.contains(" WARN [sessionLogs] ") == true)
         #expect(fallback.first?.contains("7 working directories") == true)
         #expect(fallback.first?.contains("/nonexistent/scratch-1: directory not found") == true)
         #expect(fallback.first?.contains("and 2 more") == true)
@@ -1293,7 +1294,8 @@ extension LogIndexTests {
     @Test func sourceFailsOnlyWhenNothingCouldBeScanned() async throws {
         let root = try makeTempDirectory("additional-fail-rule")
         defer { try? FileManager.default.removeItem(at: root) }
-        let source = try SessionLogSource(paths: Paths(home: root), builtInPrices: pricer)
+        let logURL = root.appendingPathComponent("usage.log")
+        let source = try SessionLogSource(paths: Paths(home: root), log: DiagnosticLog(fileURL: logURL), builtInPrices: pricer)
         let window = DateInterval(start: isoDate("2026-10-11T00:00:00Z"), end: isoDate("2026-10-18T00:00:00Z"))
         func run(_ config: Configuration) async throws {
             _ = try await source.collect(context: RefreshContext(configuration: config, window: window, now: Date()))
@@ -1302,9 +1304,17 @@ extension LogIndexTests {
         await #expect(throws: SessionLogSource.ScanFailure.self) {
             try await run(self.groupConfig([self.extraSubscription("acc-max", "~/.claude", extra: ["~/.claude-lab"])]))
         }
+        // The failure is an error line, so it shows in the problems view.
+        let failedText = try String(contentsOf: logURL, encoding: .utf8)
+        #expect(failedText.contains(" ERROR [sessionLogs] error: no log directory could be scanned"))
         // Main missing, additional readable: does not fail.
         try FileManager.default.createDirectory(at: root.appendingPathComponent(".claude-lab"), withIntermediateDirectories: true)
         try await run(groupConfig([extraSubscription("acc-max", "~/.claude", extra: ["~/.claude-lab"])]))
+        // The scanner error on the main directory makes the summary a
+        // warning, so the problem stays visible.
+        let recoveredText = try String(contentsOf: logURL, encoding: .utf8)
+        let summary = recoveredText.split(separator: "\n").filter { $0.contains("scanner errors: log directory not found") }
+        #expect(summary.last?.contains(" WARN [sessionLogs] ") == true)
     }
 
     /// US1 scenario 6 and "Removing an account": a removed entry or account
@@ -1376,7 +1386,7 @@ extension LogIndexTests {
         let first = try await r.refresh(wildcardConfig())
         #expect(first.count == 4)
         #expect(first.allSatisfy { $0.accountId == "acc-max" })
-        #expect(r.log.contains(#"[sessionLogs] wildcard "~/agent-sessions/openshell/*/claude": 2 folder(s) matched"#))
+        #expect(r.log.contains(#"INFO [sessionLogs] wildcard "~/agent-sessions/openshell/*/claude": 2 folder(s) matched"#))
         #expect(r.lastStats.contains("directories read 3, files seen 2, re-read 2"))
         // The refresh line closes with its CPU seconds (spec 039 FR-007).
         #expect(r.lastStats.range(of: #", [0-9]+\.[0-9]{3} s, cpu [0-9]+\.[0-9] s$"#, options: .regularExpression) != nil,

@@ -498,6 +498,7 @@ enum CodexFixtures {
         _ = try await collect(source, Configuration(accounts: [CodexPlanSessionTests.codexAccount("acc-plus"), Self.openAIAccount(home: "~/does-not-exist")]))
         let text = try String(contentsOf: logURL, encoding: .utf8)
         #expect(text.contains("[codex] \(home.appendingPathComponent(".codex").path): 3 record(s) in window, 1 file(s) read"))
+        #expect(text.contains("INFO [codex] \(home.appendingPathComponent(".codex").path): 3 record(s) in window, 1 file(s) read"))
         #expect(text.contains("WARN [codex] \(home.appendingPathComponent("does-not-exist").path): skipped, home not found"))
     }
 }
@@ -716,6 +717,7 @@ enum CodexFixtures {
         // The missing default main home keeps its spec 006 line.
         #expect(text.contains("INFO [codex] \(path(".codex")): skipped, Codex not installed"))
         #expect(text.contains("[codex] \(path(".codex-lab")): 3 record(s) in window, 1 file(s) read"))
+        #expect(text.contains("INFO [codex] \(path(".codex-lab")): 3 record(s) in window, 1 file(s) read"))
         #expect(text.contains("WARN [codex] \(path("gone")): skipped, not found"))
         #expect(text.contains("WARN [codex] \(path("locked")): error: "))
     }
@@ -778,7 +780,7 @@ enum CodexFixtures {
         #expect(batch.records.isEmpty)
         #expect(batch.issues.isEmpty)
         let text = try String(contentsOf: logURL, encoding: .utf8)
-        #expect(text.contains("[codex] \(box.path): skipped, sessions is a link outside the directory"))
+        #expect(text.contains("WARN [codex] \(box.path): skipped, sessions is a link outside the directory"))
     }
 
     /// FR-008: a rollout file under an additional home that cannot be read
@@ -796,7 +798,7 @@ enum CodexFixtures {
         let batch = try await run(home, Configuration(accounts: [Self.openAI("~/.codex-api", extra: ["~/box"])]), log: logURL)
         #expect(batch.issues.isEmpty)
         let text = try String(contentsOf: logURL, encoding: .utf8)
-        #expect(text.contains("[codex] \(home.appendingPathComponent("box").path): error: cannot read"))
+        #expect(text.contains("WARN [codex] \(home.appendingPathComponent("box").path): error: cannot read"))
     }
 }
 
@@ -845,15 +847,16 @@ enum CodexFixtures {
         #expect(batch.records.count == 5)
         let text = try String(contentsOf: logURL, encoding: .utf8)
         #expect(text.contains(#"[codex] wildcard "~/agent-sessions/openshell/*/codex": 3 folder(s) matched, 5 record(s) in window, 2 file(s) read"#))
+        #expect(text.contains(#"INFO [codex] wildcard "~/agent-sessions/openshell/*/codex": 3 folder(s) matched"#))
         #expect(text.components(separatedBy: "wildcard \"").count - 1 == 1)
         #expect(!text.contains(base.appendingPathComponent("alpha/codex").path + ":"))
-        #expect(text.contains("[codex] \(locked.path): error: home not readable"))
-        #expect(text.contains("[codex] 3 home(s) read, 2 session(s), 5 record(s) since collection start, 2 file(s) parsed"))
+        #expect(text.contains("WARN [codex] \(locked.path): error: home not readable"))
+        #expect(text.contains("INFO [codex] 3 home(s) read, 2 session(s), 5 record(s) since collection start, 2 file(s) parsed"))
 
         // SC-005: unchanged matches parse nothing again.
         _ = try await collect(source, configuration)
         let again = try String(contentsOf: logURL, encoding: .utf8)
-        #expect(again.contains("[codex] 3 home(s) read, 2 session(s), 5 record(s) since collection start, 0 file(s) parsed"))
+        #expect(again.contains("INFO [codex] 3 home(s) read, 2 session(s), 5 record(s) since collection start, 0 file(s) parsed"))
         #expect(await source.lastFilesParsed == 0)
     }
 }

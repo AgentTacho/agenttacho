@@ -710,7 +710,7 @@ public actor RefreshCoordinator {
             case .failure(let error):
                 let message = String(describing: error)
                 sourceErrors.append(SourceError(sourceName: r.name, message: message, at: errorTime(r, started)))
-                log.append(source: r.name, message: (r.reused ? "reused for reprice, " : "") + "error: \(message)")
+                log.append(source: r.name, message: (r.reused ? "reused for reprice, " : "") + "error: \(message)", level: .error)
                 if r.isWindowSensitive {
                     recordSourceFailed = true
                 } else if r.name == CodexLimitsSource.sourceName {

@@ -14,6 +14,10 @@ struct LogSettingsTab: View {
     /// Lines shown; the file can hold many more.
     private static let lineLimit = 500
 
+    /// The tab's texts and color roles, tested in UsageCore
+    /// (design 2026-12-16).
+    private static let presentation = LogTabPresentation(lineLimit: Self.lineLimit)
+
     @State private var lines: [String] = []
     @State private var showsAllLines = false
 
@@ -74,15 +78,12 @@ struct LogSettingsTab: View {
     }
 
     private var headerText: String {
-        guard !lines.isEmpty else { return "No log entries yet." }
-        if showsAllLines { return "Newest \(lines.count) lines of \(displayPath)" }
-        let problems = entries.filter(\.isProblem).count
-        return "\(problems) warnings and errors of \(lines.count) lines of \(displayPath)"
+        Self.presentation.header(total: lines.count, problems: entries.filter(\.isProblem).count,
+                                 showsAll: showsAllLines, path: displayPath)
     }
 
     private var emptyText: String {
-        guard !lines.isEmpty else { return "" }
-        return showsAllLines ? "No log entries to show." : "No warnings or errors in the last 500 lines."
+        Self.presentation.emptyMessage(hasLines: !lines.isEmpty, showsAll: showsAllLines)
     }
 
     /// One attributed text so selection spans the lines and the horizontal
@@ -92,10 +93,10 @@ struct LogSettingsTab: View {
         var result = AttributedString()
         for line in visible {
             var piece = AttributedString(line.raw + "\n")
-            switch line.level {
+            switch Self.presentation.tone(of: line) {
             case .error: piece.foregroundColor = .red
             case .warning: piece.foregroundColor = .orange
-            case .info, nil: break
+            case .neutral: break
             }
             result.append(piece)
         }

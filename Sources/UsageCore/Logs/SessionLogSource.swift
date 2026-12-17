@@ -184,8 +184,8 @@ public actor SessionLogSource: WindowSensitiveSource {
             message += ", scanner errors: " + scan.errors.joined(separator: "; ")
         }
         log?.append(source: name, message: message, level: scan.errors.isEmpty ? .info : .warning)
-        for line in classifierLogLines(classifier) {
-            log?.append(source: name, message: line, level: .warning)
+        for message in classifierLogLines(classifier) {
+            log?.append(source: name, message: message.text, level: message.level)
         }
         let notes = index.drainProjectNotes()
         if !notes.isEmpty {
@@ -241,30 +241,41 @@ public actor SessionLogSource: WindowSensitiveSource {
     /// directory timed out, was busy or skipped; a too-large log once per
     /// file; a possible double recording once per session. Only working
     /// directories, counts and session ids are logged, never row content.
-    private func classifierLogLines(_ step: ClassifierStepResult) -> [String] {
-        var lines: [String] = []
+    /// Problem lines are warnings; a healthy summary is info, so a routine
+    /// refresh stays out of the Log tab's problems view (design 2026-12-16).
+    private func classifierLogLines(_ step: ClassifierStepResult) -> [DiagnosticMessage] {
+        var lines: [DiagnosticMessage] = []
         let stats = step.indexStats
         // Once per directory until a check of it finishes again (FR-012).
         for directory in step.newlyTimedOut {
-            lines.append(String(format: "decision log check of %@ did not finish within %.0f s; tried again on a later refresh",
-                                directory, probe.timeout))
+            lines.append(DiagnosticMessage(level: .warning,
+                                           text: String(format: "decision log check of %@ did not finish within %.0f s; tried again on a later refresh",
+                                                        directory, probe.timeout)))
         }
         for path in stats.tooLargePaths where loggedTooLarge.insert(path).inserted {
-            lines.append("decision log in \((path as NSString).deletingLastPathComponent) skipped: larger than \(DecisionLogProbe.maximumSize / (1024 * 1024)) MB")
+            lines.append(DiagnosticMessage(level: .warning,
+                                           text: "decision log in \((path as NSString).deletingLastPathComponent) skipped: larger than \(DecisionLogProbe.maximumSize / (1024 * 1024)) MB"))
         }
         for path in stats.tooManyRowsPaths where loggedTooLarge.insert(path).inserted {
-            lines.append("decision log in \((path as NSString).deletingLastPathComponent) skipped: more than \(classifierIndex.maximumRowsPerLog) rows")
+            lines.append(DiagnosticMessage(level: .warning,
+                                           text: "decision log in \((path as NSString).deletingLastPathComponent) skipped: more than \(classifierIndex.maximumRowsPerLog) rows"))
         }
         for path in stats.tooManyModelsPaths where loggedTooLarge.insert(path).inserted {
-            lines.append("decision log in \((path as NSString).deletingLastPathComponent) skipped: more than \(classifierIndex.maximumModelsPerLog) models")
+            lines.append(DiagnosticMessage(level: .warning,
+                                           text: "decision log in \((path as NSString).deletingLastPathComponent) skipped: more than \(classifierIndex.maximumModelsPerLog) models"))
         }
         if let summary = Self.classifierSummaryLine(stats, step.attribution) {
-            lines.append(summary)
+            // A healthy check is routine info, so it stays out of the Log
+            // tab's problems view; a problem anywhere in it makes it a
+            // warning (design 2026-12-16).
+            let healthy = stats.timedOut == 0 && stats.busy == 0 && stats.skipped == 0 && stats.unreadable == 0
+            lines.append(DiagnosticMessage(level: healthy ? .info : .warning, text: summary))
         }
         for key in step.attribution.doubleRecordingSessions.sorted() where loggedDoubleRecording.insert(key).inserted {
             // A session file path stands in for a missing session id; it is
             // no working directory, so it is not logged (FR-013).
-            lines.append("possible double recording: \(key.loggable) has a session record and a classifier row with the same token counts")
+            lines.append(DiagnosticMessage(level: .warning,
+                                           text: "possible double recording: \(key.loggable) has a session record and a classifier row with the same token counts"))
         }
         // A log is forgotten when its directory is no longer checked, a
         // session when it left the window, so the sets do not grow with

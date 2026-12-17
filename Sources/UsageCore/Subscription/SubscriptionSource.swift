@@ -230,7 +230,15 @@ public actor SubscriptionSource: NetworkBoundSource, SavedValuesSource {
             var (entry, note) = apply(result.attempt, id: result.id, now: now, quickRetry: quickRetry)
             entry.resetTickets = applyTickets(result.tickets, attempt: result.attempt, flag: result.flag, id: result.id, now: now)
             entries[result.id] = entry
-            log?.append(source: name, message: "\(result.id): \(note)")
+            // A failed fetch or credential read is an error line, so the
+            // Log tab's problems view shows it; the other states stay info
+            // (design 2026-12-16).
+            switch result.attempt {
+            case .failed, .credentialReadFailed:
+                log?.append(source: name, message: "\(result.id): \(note)", level: .error)
+            default:
+                log?.append(source: name, message: "\(result.id): \(note)")
+            }
             // spec 040 FR-012: the window line on the first successful fetch
             // and whenever the set of windows changes.
             if case .success(let status) = result.attempt, let report = status.windowReport,
