@@ -3,16 +3,22 @@ import SQLite3
 import Testing
 @testable import UsageCore
 
-/// A writable OpenCode database with the `session` and `message` columns
-/// AgentTacho reads (contracts/harness-formats.md). Test-only: AgentTacho
-/// itself never writes to an OpenCode database.
-final class OpenCodeFixtureDB {
+/// The SQLite plumbing shared by the OpenCode fixtures: opens a database
+/// in the given journal mode, applies the schema, and releases the
+/// connection on deinit. Test-only: AgentTacho itself never writes to an
+/// OpenCode database.
+class OpenCodeFixtureConnection {
+    struct FixtureError: Error, CustomStringConvertible {
+        let message: String
+        var description: String { message }
+    }
+
     let url: URL
     private var db: OpaquePointer?
 
     /// `journalMode` is `WAL` like OpenCode itself, or `DELETE` where a test
     /// needs a writer lock that blocks readers.
-    init(directory: URL, journalMode: String = "DELETE") throws {
+    init(directory: URL, journalMode: String, schema: [String]) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         url = directory.appendingPathComponent("opencode.db")
         guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK else {
@@ -20,19 +26,10 @@ final class OpenCodeFixtureDB {
         }
         try exec("PRAGMA journal_mode=\(journalMode)")
         try exec("PRAGMA wal_autocheckpoint=0")
-        try exec("CREATE TABLE session (id text PRIMARY KEY, directory text NOT NULL)")
-        try exec("""
-        CREATE TABLE message (id text PRIMARY KEY, session_id text NOT NULL, time_created integer NOT NULL,
-                              time_updated integer NOT NULL, data text NOT NULL)
-        """)
+        for statement in schema { try exec(statement) }
     }
 
     deinit { sqlite3_close(db) }
-
-    struct FixtureError: Error, CustomStringConvertible {
-        let message: String
-        var description: String { message }
-    }
 
     func exec(_ sql: String) throws {
         var error: UnsafeMutablePointer<CChar>?
@@ -43,17 +40,7 @@ final class OpenCodeFixtureDB {
         }
     }
 
-    func addSession(_ id: String, directory: String) throws {
-        try run("INSERT OR REPLACE INTO session (id, directory) VALUES (?1, ?2)", [id, directory])
-    }
-
-    /// Inserts or replaces a message row.
-    func putMessage(id: String, session: String = "ses_1", updated: Int64, data: String) throws {
-        try run("INSERT OR REPLACE INTO message (id, session_id, time_created, time_updated, data) VALUES (?1, ?2, ?3, ?3, ?4)",
-                [id, session, updated, data])
-    }
-
-    private func run(_ sql: String, _ values: [Any]) throws {
+    func run(_ sql: String, _ values: [Any]) throws {
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { throw FixtureError(message: "prepare \(sql)") }
         defer { sqlite3_finalize(stmt) }
@@ -66,6 +53,31 @@ final class OpenCodeFixtureDB {
             }
         }
         guard sqlite3_step(stmt) == SQLITE_DONE else { throw FixtureError(message: "step \(sql)") }
+    }
+}
+
+/// A writable OpenCode database with the `session` and `message` columns
+/// AgentTacho reads (contracts/harness-formats.md). Test-only: AgentTacho
+/// itself never writes to an OpenCode database.
+final class OpenCodeFixtureDB: OpenCodeFixtureConnection {
+    init(directory: URL, journalMode: String = "DELETE") throws {
+        try super.init(directory: directory, journalMode: journalMode, schema: [
+            "CREATE TABLE session (id text PRIMARY KEY, directory text NOT NULL)",
+            """
+            CREATE TABLE message (id text PRIMARY KEY, session_id text NOT NULL, time_created integer NOT NULL,
+                                  time_updated integer NOT NULL, data text NOT NULL)
+            """,
+        ])
+    }
+
+    func addSession(_ id: String, directory: String) throws {
+        try run("INSERT OR REPLACE INTO session (id, directory) VALUES (?1, ?2)", [id, directory])
+    }
+
+    /// Inserts or replaces a message row.
+    func putMessage(id: String, session: String = "ses_1", updated: Int64, data: String) throws {
+        try run("INSERT OR REPLACE INTO message (id, session_id, time_created, time_updated, data) VALUES (?1, ?2, ?3, ?3, ?4)",
+                [id, session, updated, data])
     }
 
     /// The JSON of an assistant message as OpenCode stores it.
@@ -97,35 +109,12 @@ final class OpenCodeFixtureDB {
 /// contracts/opencode-2x-database.md). Test-only: AgentTacho itself never
 /// writes to an OpenCode database. `session_part` exists but is never read
 /// (spec 047 FR-008).
-final class OpenCode2FixtureDB {
-    let url: URL
-    private var db: OpaquePointer?
+final class OpenCode2FixtureDB: OpenCodeFixtureConnection {
     private var nextSeq: Int64 = 0
 
-    /// `journalMode` is `WAL` like OpenCode itself, or `DELETE` where a test
-    /// needs a writer lock that blocks readers.
     init(directory: URL, journalMode: String = "DELETE") throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        url = directory.appendingPathComponent("opencode.db")
-        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK else {
-            throw OpenCodeFixtureDB.FixtureError(message: "cannot create \(url.path)")
-        }
-        try exec("PRAGMA journal_mode=\(journalMode)")
-        try exec("PRAGMA wal_autocheckpoint=0")
-        try exec(OpenCode2Schema.sessionV2)
-        try exec(OpenCode2Schema.sessionMessage)
-        try exec(OpenCode2Schema.sessionPart)
-    }
-
-    deinit { sqlite3_close(db) }
-
-    func exec(_ sql: String) throws {
-        var error: UnsafeMutablePointer<CChar>?
-        guard sqlite3_exec(db, sql, nil, nil, &error) == SQLITE_OK else {
-            let message = error.map { String(cString: $0) } ?? "unknown"
-            sqlite3_free(error)
-            throw OpenCodeFixtureDB.FixtureError(message: "\(sql): \(message)")
-        }
+        try super.init(directory: directory, journalMode: journalMode,
+                       schema: [OpenCode2Schema.sessionV2, OpenCode2Schema.sessionMessage, OpenCode2Schema.sessionPart])
     }
 
     /// Inserts or replaces a session row whose `directory` is an invented
@@ -140,21 +129,6 @@ final class OpenCode2FixtureDB {
         nextSeq += 1
         try run("INSERT OR REPLACE INTO session_message (id, session_id, type, seq, time_created, time_updated, data) "
                 + "VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)", [id, session, type, nextSeq, updated, data])
-    }
-
-    private func run(_ sql: String, _ values: [Any]) throws {
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { throw OpenCodeFixtureDB.FixtureError(message: "prepare \(sql)") }
-        defer { sqlite3_finalize(stmt) }
-        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        for (i, value) in values.enumerated() {
-            if let text = value as? String {
-                sqlite3_bind_text(stmt, Int32(i + 1), text, -1, transient)
-            } else if let number = value as? Int64 {
-                sqlite3_bind_int64(stmt, Int32(i + 1), number)
-            }
-        }
-        guard sqlite3_step(stmt) == SQLITE_DONE else { throw OpenCodeFixtureDB.FixtureError(message: "step \(sql)") }
     }
 
     /// The JSON of a 2.x assistant message: the v1 shape without the `role`
@@ -822,11 +796,9 @@ func ms(_ text: String) -> Int64 { Int64(isoDate(text).timeIntervalSince1970 * 1
             if v1 {
                 let db = try OpenCodeFixtureDB(directory: dataDir)
                 for (i, message) in messages.enumerated() { try db.put(message, updated: t + Int64(i)) }
-                withExtendedLifetime(db) {}
             } else {
                 let db = try OpenCode2FixtureDB(directory: dataDir)
                 for (i, message) in messages.enumerated() { try db.put(message, updated: t + Int64(i)) }
-                withExtendedLifetime(db) {}
             }
             let source = try OpenCodeSource(paths: Paths(home: home))
             batches.append(try await collect(source, vertexConfig()))
@@ -881,7 +853,54 @@ func ms(_ text: String) -> Int64 { Int64(isoDate(text).timeIntervalSince1970 * 1
         #expect(batch.records.map(\.messageId) == ["m_assistant"])
         #expect(batch.issues.isEmpty)
         #expect(batch.staleHarnesses.isEmpty)
-        withExtendedLifetime(db) {}
+    }
+
+    /// FR-001, FR-008: `session_part` is never read. A part row carrying
+    /// assistant-shaped data changes nothing: no extra record, no extra
+    /// row read, no token of it in the message's record.
+    @Test func sessionPartRowsAreNeverRead() async throws {
+        let home = try makeTempDirectory("opencode-2x-session-part")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let db = try OpenCode2FixtureDB(directory: home.appendingPathComponent(".local/share/opencode"))
+        try db.addSession("ses_1", directory: "/tmp/oc-session-one")
+        let t = ms("2026-10-12T10:00:00Z")
+        try db.putMessage(id: "m1", updated: t, data: OpenCode2FixtureDB.assistant(created: t, completed: t, input: 10))
+        try db.run("INSERT INTO session_part (message_id, session_id, ordinal, type, time_created, time_updated, data) "
+                   + "VALUES (?1, ?2, ?3, 'text', ?4, ?4, ?5)",
+                   ["m1", "ses_1", Int64(1), t, OpenCode2FixtureDB.assistant(created: t, completed: t, input: 99, output: 99)])
+        let source = try OpenCodeSource(paths: Paths(home: home))
+        let batch = try await collect(source)
+        #expect(batch.records.map(\.messageId) == ["m1"])
+        #expect(batch.records.first?.inputTokens == 10)
+        #expect(await source.lastRowsRead == 1)
+        #expect(batch.issues.isEmpty)
+        #expect(batch.staleHarnesses.isEmpty)
+    }
+
+    /// OpenCode runs in WAL mode in both layouts: rows that are committed
+    /// but not yet checkpointed are read, and an open write transaction
+    /// neither blocks the refresh nor makes it stale (FR-005, SC-004).
+    @Test func walModeTwoXDatabaseWithOpenWriterIsRead() async throws {
+        let home = try makeTempDirectory("opencode-2x-wal")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let db = try OpenCode2FixtureDB(directory: home.appendingPathComponent(".local/share/opencode"), journalMode: "WAL")
+        try db.addSession("ses_1", directory: "/tmp/oc-session-one")
+        let t = ms("2026-10-12T10:00:00Z")
+        try db.putMessage(id: "m1", updated: t, data: OpenCode2FixtureDB.assistant(created: t, completed: t, input: 10))
+        let source = try OpenCodeSource(paths: Paths(home: home))
+        let first = try await collect(source)
+        #expect(first.records.map(\.messageId) == ["m1"])
+
+        try db.exec("BEGIN IMMEDIATE")
+        try db.putMessage(id: "m2", updated: t + 10, data: OpenCode2FixtureDB.assistant(created: t, completed: t + 10, input: 20))
+        let during = try await collect(source)
+        #expect(during.staleHarnesses.isEmpty)
+        #expect(during.issues.isEmpty)
+        #expect(during.records.map(\.messageId) == ["m1"])
+        try db.exec("COMMIT")
+
+        let after = try await collect(source)
+        #expect(after.records.map(\.messageId) == ["m1", "m2"])
     }
 
     /// FR-007: pricing and attribution keep the v1 rules: OpenCode's own
@@ -906,7 +925,6 @@ func ms(_ text: String) -> Int64 { Int64(isoDate(text).timeIntervalSince1970 * 1
                                                      cacheWrite1h: 0, cacheRead: 0)
         #expect(expected != nil)
         #expect(byId["m_enmaas"]?.costUSD == expected)
-        withExtendedLifetime(db) {}
     }
 
     /// FR-001: the v1 check runs first, so a database holding both layouts'
@@ -930,7 +948,6 @@ func ms(_ text: String) -> Int64 { Int64(isoDate(text).timeIntervalSince1970 * 1
         let batch = try await collect(source)
         #expect(batch.records.map(\.messageId) == ["m_v1"])
         #expect(await source.lastRowsRead == 1)
-        withExtendedLifetime(db) {}
     }
 
     /// FR-005: an empty 2.x database reads zero records with no error and
@@ -969,7 +986,6 @@ func ms(_ text: String) -> Int64 { Int64(isoDate(text).timeIntervalSince1970 * 1
         #expect(batch.issues.isEmpty)
         #expect(batch.staleHarnesses.isEmpty)
         #expect(try String(contentsOf: logURL, encoding: .utf8).contains("2 record(s) in window, 2 row(s) read"))
-        withExtendedLifetime(db) {}
     }
 
     /// FR-003, spec edge case: a database that changes its layout between
@@ -1024,7 +1040,6 @@ func ms(_ text: String) -> Int64 { Int64(isoDate(text).timeIntervalSince1970 * 1
         #expect(batch.issues.isEmpty)
         #expect(batch.staleHarnesses.isEmpty)
         #expect(await source.lastRowsRead == 1)
-        withExtendedLifetime(two) {}
     }
 
     /// FR-003: the same in the other direction, a 2.x database whose file
@@ -1053,7 +1068,6 @@ func ms(_ text: String) -> Int64 { Int64(isoDate(text).timeIntervalSince1970 * 1
         #expect(batch.issues.isEmpty)
         #expect(batch.staleHarnesses.isEmpty)
         #expect(await source.lastRowsRead == 1)
-        withExtendedLifetime(v1) {}
     }
 
     /// FR-003: messages deleted from a 2.x database disappear from the next
@@ -1070,7 +1084,6 @@ func ms(_ text: String) -> Int64 { Int64(isoDate(text).timeIntervalSince1970 * 1
         #expect(try await collect(source).records.count == 2)
         try db.exec("DELETE FROM session_message WHERE id = 'm_gone'")
         #expect(try await collect(source).records.map(\.messageId) == ["m_keep"])
-        withExtendedLifetime(db) {}
     }
 
     /// SC-002: one refresh over a v1 database with messages, a 2.x
@@ -1100,8 +1113,6 @@ func ms(_ text: String) -> Int64 { Int64(isoDate(text).timeIntervalSince1970 * 1
         let emptyLine = "[opencode] \(home.path)/oc-empty/opencode.db: 0 record(s) in window, 0 row(s) read"
         #expect(text.components(separatedBy: emptyLine).count - 1 == 1)
         #expect(!text.contains("not supported"))
-        withExtendedLifetime(v1) {}
-        withExtendedLifetime(two) {}
     }
 
     /// FR-004, SC-003: a message that appears without a completion time
@@ -1162,7 +1173,6 @@ func ms(_ text: String) -> Int64 { Int64(isoDate(text).timeIntervalSince1970 * 1
         let third = try await collect(source)
         #expect(third.records.map(\.messageId).sorted() == ["m_bump", "m_open"])
         #expect(await source.lastRowsRead == 0)
-        withExtendedLifetime(db) {}
     }
 
     /// FR-004: an incomplete row deleted before it completes leaves the
@@ -1218,7 +1228,6 @@ func ms(_ text: String) -> Int64 { Int64(isoDate(text).timeIntervalSince1970 * 1
                            data: OpenCode2FixtureDB.assistant(created: t, completed: t + 6_000, input: 10, output: 5))
         let third = try await collect(source)
         #expect(third.records.map(\.messageId) == ["m"])
-        withExtendedLifetime(two) {}
     }
 
     /// FR-004: a completion without a `time_updated` bump counts once and
@@ -1370,7 +1379,6 @@ func ms(_ text: String) -> Int64 { Int64(isoDate(text).timeIntervalSince1970 * 1
             let path = home.appendingPathComponent("profiles/opencode/\(profile)/data/opencode/opencode.db").path
             #expect(text.components(separatedBy: "[opencode] \(path): 1 record(s) in window, unchanged").count - 1 == 1)
         }
-        withExtendedLifetime(dbs) {}
     }
 }
 
@@ -1859,20 +1867,48 @@ func registerProbeModule(_ db: OpaquePointer, _ counter: SQLCallCounter) -> Int3
         defer { try? FileManager.default.removeItem(at: dir) }
         // A checkpointed WAL fixture carries the WAL header bytes in its
         // main file, so SQLite, not AgentTacho, would open the `-wal`
-        // sibling; remove the writer's side files first, as after OpenCode
-        // quits, and plant a FIFO in the sibling's place.
-        let fixture = try OpenCodeFixtureDB(directory: dir, journalMode: "WAL")
-        try fixture.addSession("ses_1", directory: "/tmp/session-dir")
-        try fixture.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+        // sibling. The do block closes the fixture first: a clean close
+        // removes the writer's own side files, as after OpenCode quits,
+        // so the FIFO below is the only `-wal` in place.
+        do {
+            let fixture = try OpenCodeFixtureDB(directory: dir, journalMode: "WAL")
+            try fixture.addSession("ses_1", directory: "/tmp/session-dir")
+            try fixture.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+        }
+        // The close leaves the emptied side files behind; remove them, as
+        // after OpenCode quits, so the FIFO below is the only `-wal`.
+        let db = dir.appendingPathComponent("opencode.db")
         let wal = dir.appendingPathComponent("opencode.db-wal").path
         try? FileManager.default.removeItem(atPath: wal)
         try? FileManager.default.removeItem(atPath: dir.appendingPathComponent("opencode.db-shm").path)
-        #expect(OpenCodeSource.isWalDatabase(path: fixture.url.path))
+        #expect(OpenCodeSource.isWalDatabase(path: db.path))
         #expect(mkfifo(wal, 0o644) == 0)
-        let error = readWithCounter(fixture.url, SQLCallCounter())
+        let error = readWithCounter(db, SQLCallCounter())
         #expect(error is OpenCodeSource.SQLiteError)
         #expect("\(error.map { "\($0)" } ?? "")".contains("not a regular file"))
-        withExtendedLifetime(fixture) {}
+    }
+
+    /// A special file planted as the `-shm` sibling of a WAL-format
+    /// database is refused for the same reason: SQLite opens the sibling
+    /// itself, and opening a FIFO without a writer blocks forever
+    /// (spec 006 FR-005's failed-read path applies).
+    @Test func specialFileAsTheShmSiblingIsRefused() throws {
+        let dir = try makeTempDirectory("opencode-shm-fifo")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        do {
+            let fixture = try OpenCodeFixtureDB(directory: dir, journalMode: "WAL")
+            try fixture.addSession("ses_1", directory: "/tmp/session-dir")
+            try fixture.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+        }
+        // The close leaves the emptied side files behind; remove them, as
+        // after OpenCode quits, so the FIFO below is the only `-shm`.
+        try? FileManager.default.removeItem(atPath: dir.appendingPathComponent("opencode.db-wal").path)
+        let shm = dir.appendingPathComponent("opencode.db-shm").path
+        try? FileManager.default.removeItem(atPath: shm)
+        #expect(mkfifo(shm, 0o644) == 0)
+        let error = readWithCounter(dir.appendingPathComponent("opencode.db"), SQLCallCounter())
+        #expect(error is OpenCodeSource.SQLiteError)
+        #expect("\(error.map { "\($0)" } ?? "")".contains("not a regular file"))
     }
 
     /// A special file planted as the `-journal` sibling of a
@@ -1885,14 +1921,15 @@ func registerProbeModule(_ db: OpaquePointer, _ counter: SQLCallCounter) -> Int3
         defer { try? FileManager.default.removeItem(at: dir) }
         // The fixture defaults to rollback-journal mode, the database
         // shape whose hot-journal detection opens the `-journal` sibling.
-        let fixture = try OpenCodeFixtureDB(directory: dir)
-        try fixture.addSession("ses_1", directory: "/tmp/session-dir")
+        do {
+            let fixture = try OpenCodeFixtureDB(directory: dir)
+            try fixture.addSession("ses_1", directory: "/tmp/session-dir")
+        }
         let journal = dir.appendingPathComponent("opencode.db-journal").path
         #expect(mkfifo(journal, 0o644) == 0)
-        let error = readWithCounter(fixture.url, SQLCallCounter())
+        let error = readWithCounter(dir.appendingPathComponent("opencode.db"), SQLCallCounter())
         #expect(error is OpenCodeSource.SQLiteError)
         #expect("\(error.map { "\($0)" } ?? "")".contains("not a regular file"))
-        withExtendedLifetime(fixture) {}
     }
 }
 

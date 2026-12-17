@@ -37,10 +37,10 @@ No fixtures are running yet (draft). The journey plans to use: the app built by 
 **Run:**
 
 ```
-make app
+killall AgentTacho 2>/dev/null; make run
 ```
 
-**What you should see:** the build finishes, the previous AgentTacho instance is replaced, and the menu bar icon appears.
+**What you should see:** the running AgentTacho quits, the build finishes, `make run` opens the new binary, and the menu bar icon appears. `make app` alone only builds: an already-running instance keeps running, and its icon would silently satisfy this step while the old reader is still in charge.
 
 **If you see something else:** a build error means the worktree is not on branch `047-opencode-v2-reader` or sources changed; check `git branch --show-current` first.
 
