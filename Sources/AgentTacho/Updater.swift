@@ -206,7 +206,7 @@ final class Updater {
         } catch {
             let text = (error as? UpdateClientError)?.description ?? String(describing: error)
             outcome = .failure(text)
-            log.append(source: "update", message: "\(name) check failed: \(text)")
+            log.append(source: "update", message: "\(name) check failed: \(text)", level: .error)
         }
         // A check that joined meanwhile reports for the joined origin.
         display = display.applying(outcome, origin: runningOrigin ?? origin, at: Date())

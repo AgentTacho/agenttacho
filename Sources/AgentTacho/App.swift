@@ -398,7 +398,7 @@ final class AppModel {
             return (proposal, diff(for: proposal, overrides: overrides))
         } catch {
             if !Task.isCancelled {
-                log.append(source: "prices", message: "\(kind.displayName) import failed: \(error)")
+                log.append(source: "prices", message: "\(kind.displayName) import failed: \(error)", level: .error)
             }
             throw error
         }
@@ -431,7 +431,7 @@ final class AppModel {
             let proposal = try PriceCSV.parse(text, origin: url.lastPathComponent, importedAt: Date())
             return (proposal, diff(for: proposal, overrides: overrides))
         } catch {
-            log.append(source: "prices", message: "CSV import of \(url.lastPathComponent) failed: \(error)")
+            log.append(source: "prices", message: "CSV import of \(url.lastPathComponent) failed: \(error)", level: .error)
             throw error
         }
     }

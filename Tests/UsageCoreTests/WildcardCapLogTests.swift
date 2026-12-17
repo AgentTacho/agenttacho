@@ -16,23 +16,25 @@ import Testing
     @Test func capLineOncePerCountAndConfiguration() {
         var log = WildcardCapLog()
         let line = #"wildcard "~/agent-sessions/openshell/*/claude": 120 folders matched, only the first 100 are read"#
-        #expect(log.lines(for: [Self.report(120)], configuration: Self.config) == [line])
-        #expect(log.lines(for: [Self.report(120)], configuration: Self.config).isEmpty)
-        #expect(log.lines(for: [Self.report(121)], configuration: Self.config)
+        let messages = log.messages(for: [Self.report(120)], configuration: Self.config)
+        #expect(messages.map(\.text) == [line])
+        #expect(messages.allSatisfy { $0.level == .warning })
+        #expect(log.messages(for: [Self.report(120)], configuration: Self.config).isEmpty)
+        #expect(log.messages(for: [Self.report(121)], configuration: Self.config).map(\.text)
                 == [#"wildcard "~/agent-sessions/openshell/*/claude": 121 folders matched, only the first 100 are read"#])
         var changed = Self.config
         changed.refreshIntervalSeconds = 600
-        #expect(log.lines(for: [Self.report(121)], configuration: changed).count == 1)
-        #expect(log.lines(for: [Self.report(121)], configuration: changed).isEmpty)
+        #expect(log.messages(for: [Self.report(121)], configuration: changed).count == 1)
+        #expect(log.messages(for: [Self.report(121)], configuration: changed).isEmpty)
     }
 
     @Test func uncappedReportsGiveNothing() {
         var log = WildcardCapLog()
-        #expect(log.lines(for: [Self.report(100), Self.report(0, entry: "~/.claude-*")], configuration: Self.config).isEmpty)
+        #expect(log.messages(for: [Self.report(100), Self.report(0, entry: "~/.claude-*")], configuration: Self.config).isEmpty)
         // Dropping below the cap and rising again logs again.
-        _ = log.lines(for: [Self.report(101)], configuration: Self.config)
-        _ = log.lines(for: [Self.report(99)], configuration: Self.config)
-        #expect(log.lines(for: [Self.report(101)], configuration: Self.config).count == 1)
+        _ = log.messages(for: [Self.report(101)], configuration: Self.config)
+        _ = log.messages(for: [Self.report(99)], configuration: Self.config)
+        #expect(log.messages(for: [Self.report(101)], configuration: Self.config).count == 1)
     }
 
     /// A truncated level is logged once, like the cap line.
@@ -40,14 +42,17 @@ import Testing
         var log = WildcardCapLog()
         let report = WildcardReport(entry: "~/many/*/*", matched: 40, read: 40, listingErrors: [], isTruncated: true)
         let line = #"wildcard "~/many/*/*": more than 1000 folders at one level, only the first 1000 are looked at"#
-        #expect(log.lines(for: [report], configuration: Self.config) == [line])
-        #expect(log.lines(for: [report], configuration: Self.config).isEmpty)
+        let messages = log.messages(for: [report], configuration: Self.config)
+        #expect(messages.map(\.text) == [line])
+        #expect(messages.allSatisfy { $0.level == .warning })
+        #expect(log.messages(for: [report], configuration: Self.config).isEmpty)
     }
 
     /// The listing lines name the folder and the reason.
     @Test func listingLinesNameTheReason() {
         let report = WildcardReport(entry: "~/x/*", matched: 0, read: 0,
                                     listingErrors: [WildcardListingError(path: "/Users/tester/x", reason: "Permission denied")])
-        #expect(report.listingLines == [#"wildcard "~/x/*": cannot list /Users/tester/x: Permission denied"#])
+        #expect(report.listingMessages == [DiagnosticMessage(level: .warning,
+            text: #"wildcard "~/x/*": cannot list /Users/tester/x: Permission denied"#)])
     }
 }

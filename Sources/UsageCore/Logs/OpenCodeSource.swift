@@ -201,12 +201,12 @@ public actor OpenCodeSource: WindowSensitiveSource {
 
         let resolved = resolve(configuration)
         for report in resolved.wildcards {
-            for line in report.listingLines {
-                log?.append(source: name, message: line)
+            for message in report.listingMessages {
+                log?.append(source: name, message: message.text, level: message.level)
             }
         }
-        for line in capLog.lines(for: resolved.wildcards, configuration: configuration) {
-            log?.append(source: name, message: line)
+        for message in capLog.messages(for: resolved.wildcards, configuration: configuration) {
+            log?.append(source: name, message: message.text, level: message.level)
         }
 
         // Retries first, of every database, as in `LogIndex`: a message a
@@ -242,19 +242,19 @@ public actor OpenCodeSource: WindowSensitiveSource {
             if location.isWildcardMatch && !FileManager.default.fileExists(atPath: dbPath) { continue }
             guard FileManager.default.fileExists(atPath: location.directory, isDirectory: &isDirectory), isDirectory.boolValue else {
                 if location.isDefault {
-                    log?.append(source: name, message: "\(location.directory): skipped, OpenCode not installed")
+                    log?.append(source: name, message: "\(location.directory): skipped, OpenCode not installed", level: .info)
                 } else {
                     issues.append("OpenCode: data directory not found: \(location.directory)")
-                    log?.append(source: name, message: "\(location.directory): error: data directory not found")
+                    log?.append(source: name, message: "\(location.directory): error: data directory not found", level: .error)
                 }
                 continue
             }
             guard FileManager.default.fileExists(atPath: dbPath) else {
                 if location.isDefault {
-                    log?.append(source: name, message: "\(location.directory): skipped, no \(Self.databaseFileName)")
+                    log?.append(source: name, message: "\(location.directory): skipped, no \(Self.databaseFileName)", level: .info)
                 } else {
                     issues.append("OpenCode: no \(Self.databaseFileName) in \(location.directory)")
-                    log?.append(source: name, message: "\(location.directory): error: no \(Self.databaseFileName)")
+                    log?.append(source: name, message: "\(location.directory): error: no \(Self.databaseFileName)", level: .error)
                 }
                 continue
             }
@@ -265,13 +265,13 @@ public actor OpenCodeSource: WindowSensitiveSource {
             if location.isWildcardMatch {
                 let folder = Attributor.canonical(location.directory)
                 guard key.hasPrefix(folder == "/" ? "/" : folder + "/") else {
-                    log?.append(source: name, message: "\(location.directory): skipped, \(Self.databaseFileName) is a link outside the directory")
+                    log?.append(source: name, message: "\(location.directory): skipped, \(Self.databaseFileName) is a link outside the directory", level: .warning)
                     continue
                 }
             }
             // Two configured paths to the same database: read it once (FR-003).
             guard present.insert(key).inserted else {
-                log?.append(source: name, message: "\(location.directory): skipped, same database as an earlier location")
+                log?.append(source: name, message: "\(location.directory): skipped, same database as an earlier location", level: .info)
                 continue
             }
 
@@ -299,7 +299,7 @@ public actor OpenCodeSource: WindowSensitiveSource {
             // handling (FR-013).
             if let stamp, state.stamp == stamp, Self.isReadable(database: key) {
                 state.messages = state.messages.filter { $0.value.raw.timestamp >= window.start }
-                log?.append(source: name, message: "\(dbPath): \(state.messages.count) record(s) in window, unchanged")
+                log?.append(source: name, message: "\(dbPath): \(state.messages.count) record(s) in window, unchanged", level: .info)
                 databases[key] = state
                 continue
             }
@@ -340,7 +340,7 @@ public actor OpenCodeSource: WindowSensitiveSource {
                 }
                 rowsRead += rowCount
                 state.messages = state.messages.filter { $0.value.raw.timestamp >= window.start }
-                log?.append(source: name, message: "\(dbPath): \(state.messages.count) record(s) in window, \(rowCount) row(s) read")
+                log?.append(source: name, message: "\(dbPath): \(state.messages.count) record(s) in window, \(rowCount) row(s) read", level: .info)
                 state.stamp = stamp
             } catch let unsupported as OpenCode2Database where unsupported.messageCount == 0 {
                 // Issue #15: an OpenCode 2.x database without messages
@@ -354,13 +354,14 @@ public actor OpenCodeSource: WindowSensitiveSource {
                 state.messages = state.messages.filter { $0.value.raw.timestamp >= window.start }
                 stale = true
                 issues.append("OpenCode: \(dbPath): \(error)")
-                log?.append(source: name, message: "\(dbPath): error: \(error), keeping \(state.messages.count) previous record(s)")
+                log?.append(source: name, message: "\(dbPath): error: \(error), keeping \(state.messages.count) previous record(s)", level: .error)
             }
             databases[key] = state
         }
         matchMemory = attributor.matchMemory
         for account in attributor.drainSitOutAccounts() {
-            log?.append(source: name, message: Attributor.sitOutLogLine(account: account))
+            let message = Attributor.sitOutLogLine(account: account)
+            log?.append(source: name, message: message.text, level: message.level)
         }
         // A database that disappeared takes its records with it.
         databases = databases.filter { present.contains($0.key) }
@@ -373,17 +374,18 @@ public actor OpenCodeSource: WindowSensitiveSource {
         }
         let notes = projects.drainNotes()
         if !notes.isEmpty {
-            log?.append(source: name, message: SessionLogSource.summarizeProjectNotes(notes))
+            let message = SessionLogSource.summarizeProjectNotes(notes)
+            log?.append(source: name, message: message.text, level: message.level)
         }
         log?.append(source: name, message: String(format: "%ld record(s) since collection start, %ld row(s) read, %.3f s",
-                                                  records.count, rowsRead, Date().timeIntervalSince(started)))
+                                                  records.count, rowsRead, Date().timeIntervalSince(started)), level: .info)
         return .recordBatch(RecordBatch(records: records, issues: issues, staleHarnesses: stale ? [.openCode] : []))
     }
 
     public func resetForEarlierWindow() {
         databases = [:]
         lastWindowStart = nil
-        log?.append(source: name, message: "collection start moved earlier, records reset")
+        log?.append(source: name, message: "collection start moved earlier, records reset", level: .info)
     }
 
     private func makeRecord(_ raw: RawUsageRecord, line: String, location: String, attributor: Attributor, pricer: PriceTable) -> UsageRecord {

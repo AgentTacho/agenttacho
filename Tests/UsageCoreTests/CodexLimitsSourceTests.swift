@@ -166,6 +166,11 @@ struct CodexLimitsHarness {
         #expect(entries["acc-codex"] == CodexLimitsEntry(observation: nil, state: .unavailable(reason: "Codex sign-in expired, run Codex to renew it"),
                                                          credentialProblem: .expired(at: CodexLimitsHarness.start)))
         #expect(CodexLimitsHarness.requests(token) == 0)
+        // An expired sign-in is a lifecycle state, so its line stays info
+        // and does not flood the problems view (design 2026-12-16).
+        #expect(h.logText().split(separator: "\n").contains { line in
+            line.contains(" INFO [codexLimits] acc-codex: ") && line.contains("no request")
+        })
     }
 
     /// FR-021: one account's unreadable sign-in does not affect another.
@@ -181,6 +186,11 @@ struct CodexLimitsHarness {
         #expect(entries["acc-ok"]?.state == .live)
         #expect(entries["acc-broken"]?.state == .unavailable(reason: "Codex sign-in file is not in the expected format"))
         #expect(entries["acc-broken"]?.sourceError == nil)
+        // An unreadable sign-in is an error line, so it shows in the
+        // problems view (design 2026-12-16).
+        #expect(h.logText().split(separator: "\n").contains { line in
+            line.contains(" ERROR [codexLimits] acc-broken: ") && line.contains("no request")
+        })
     }
 
     @Test func missingSignInMakesNoRequestAndShowsTheReason() async throws {
@@ -190,6 +200,11 @@ struct CodexLimitsHarness {
         let entries = try await h.collect(Configuration(accounts: [CodexLimitsHarness.account(home: h.home())]))
         #expect(entries["acc-codex"]?.state == .unavailable(reason: CodexCredentialLookup.keychain))
         #expect(h.reader.reads == [h.home()])
+        // A lifecycle state without a request stays info, so it does not
+        // flood the problems view (design 2026-12-16).
+        #expect(h.logText().split(separator: "\n").contains { line in
+            line.contains(" INFO [codexLimits] acc-codex: ") && line.contains("no request")
+        })
     }
 }
 
@@ -309,6 +324,25 @@ struct CodexLimitsHarness {
         let entry = try await h.collect(configuration)["acc-codex"]
         #expect(entry?.observation == nil)
         #expect(h.logText().contains("error: cannot read \(url.path)"))
+        // The failure is an error line, so it shows in the problems view.
+        #expect(h.logText().split(separator: "\n").contains { $0.contains(" ERROR [codexLimits] ") && $0.contains("error: cannot read \(url.path)") })
+    }
+
+    /// A sessions directory that cannot be listed is an error line, so it
+    /// shows in the problems view (design 2026-12-16). The enumerator
+    /// reports it either when it is created or per entry.
+    @Test func unreadableSessionsDirectoryIsLoggedAsError() async throws {
+        let h = try CodexLimitsHarness("codex-src-unreadable-sessions")
+        defer { h.cleanUp() }
+        let sessions = URL(fileURLWithPath: h.home()).appendingPathComponent("sessions")
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sessions.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sessions.path) }
+        let configuration = Configuration(accounts: [CodexLimitsHarness.account(home: h.home(), liveLimits: false)])
+        _ = try await h.collect(configuration)["acc-codex"]
+        #expect(h.logText().split(separator: "\n").contains { line in
+            line.contains(" ERROR [codexLimits] ") && (line.contains("cannot enumerate") || line.contains("cannot read"))
+        })
     }
 
     @Test func unreachableServiceShowsTheSnapshotAsStale() async throws {
@@ -441,6 +475,11 @@ struct CodexLimitsHarness {
         _ = try await h.collect(Configuration(accounts: [CodexLimitsHarness.account(home: h.home())]))
         let text = h.logText()
         #expect(text.contains("[codexLimits] acc-codex: stale, snapshot, observed 2026-10-14T14:20:01Z, reason: offline, request failed: "))
+        // A failed request is an error line, so it shows in the problems
+        // view (design 2026-12-16).
+        #expect(text.split(separator: "\n").contains { line in
+            line.contains(" ERROR [codexLimits] acc-codex: ") && line.contains("request failed")
+        })
     }
 
     /// FR-020: the log says why no request was made or why it failed.
@@ -451,11 +490,14 @@ struct CodexLimitsHarness {
         h.signIn(h.home(), token: CodexLimitsHarness.stub())
         _ = try await h.collect(Configuration(accounts: [account]))
         #expect(h.logText().contains("acc-codex: live, observed 2026-10-14T15:00:00Z, fetched"))
+        #expect(h.logText().split(separator: "\n").contains { $0.contains(" INFO [codexLimits] acc-codex: ") && $0.contains("fetched") })
         _ = try await h.collect(Configuration(accounts: [account]), at: 10, trigger: .local)
         #expect(h.logText().contains("acc-codex: live, observed 2026-10-14T15:00:00Z, no request due (local)"))
+        #expect(h.logText().split(separator: "\n").contains { $0.contains(" INFO [codexLimits] acc-codex: ") && $0.contains("no request due") })
         h.signIn(h.home(), token: CodexLimitsHarness.stub(status: 429, body: "{}", headers: ["Retry-After": "600"]))
         _ = try await h.collect(Configuration(accounts: [account]), at: 300)
         #expect(h.logText().contains("reason: rate limited by the usage service, request failed: "))
+        #expect(h.logText().split(separator: "\n").contains { $0.contains(" ERROR [codexLimits] acc-codex: ") && $0.contains("request failed") })
         _ = try await h.collect(Configuration(accounts: [account]), at: 400)
         #expect(h.logText().contains("rate limited until 2026-10-14T15:15:00Z"))
         _ = try await h.collect(Configuration(accounts: [CodexLimitsHarness.account(home: h.home(), liveLimits: false)]), at: 500)
@@ -1496,6 +1538,12 @@ struct CodexLimitsHarness {
         #expect(CodexLimitsHarness.requests(token) == 1)
         #expect(remembered?.state == .unavailable(reason: CodexLimitsSource.rejectedReason))
         #expect(remembered?.signInRejected == true)
+        // A remembered rejected sign-in is a lifecycle state, so its line
+        // stays info and does not flood the problems view
+        // (design 2026-12-16).
+        #expect(h.logText().split(separator: "\n").contains { line in
+            line.contains(" INFO [codexLimits] acc-codex: ") && line.contains("no request")
+        })
     }
 
     @Test func offlineFailureDoesNotSetTheFlag() async throws {

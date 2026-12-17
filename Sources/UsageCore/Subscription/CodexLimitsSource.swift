@@ -322,6 +322,11 @@ public actor CodexLimitsSource: EndpointGatedSource, SavedValuesSource {
             let liveObservedAt = lastLive[id]?.observedAt
             var entry: CodexLimitsEntry
             var note: String
+            // A failed request or an unreadable sign-in is an error line, so
+            // the Log tab's problems view shows it; the lifecycle states
+            // (not signed in, keychain, expired, rejected) stay info
+            // (design 2026-12-16).
+            var noteLevel: LogLevel = .info
             switch plan.action {
             case .off:
                 if let snapshot = newestSnapshot(home: plan.home, newerThan: nil, parsed: &parsed) {
@@ -400,6 +405,12 @@ public actor CodexLimitsSource: EndpointGatedSource, SavedValuesSource {
                     liveThisRun.remove(id)
                     episodes.expire(id)
                     lastFailure[id] = failure
+                    // Only the read failure carries neither a credential
+                    // problem nor a rejected sign-in, so it is the error
+                    // here (design 2026-12-16).
+                    if failure.credentialProblem == nil, !failure.signInRejected {
+                        noteLevel = .error
+                    }
                     let snapshot = newestSnapshot(home: plan.home, newerThan: liveObservedAt, parsed: &parsed)
                     entry = Self.fallback(live: lastLive[id], snapshot: snapshot, failure: failure, now: now)
                     note = sentPrefix + "no request: " + failure.reason
@@ -421,6 +432,7 @@ public actor CodexLimitsSource: EndpointGatedSource, SavedValuesSource {
                     let failure = Self.failure(for: error)
                     lastFailure[id] = failure
                     let snapshot = newestSnapshot(home: plan.home, newerThan: liveObservedAt, parsed: &parsed)
+                    noteLevel = .error
                     let category = FailureCategory.classify(error)
                     let phase = episodes.failed(id, category: category, now: max(failedAt, now),
                                                 hasLiveValuesThisRun: liveThisRun.contains(id))
@@ -449,7 +461,7 @@ public actor CodexLimitsSource: EndpointGatedSource, SavedValuesSource {
                 }
             }
             entries[id] = entry
-            log?.append(source: name, message: "\(id): " + Self.describe(entry) + ", \(note)", at: clock())
+            log?.append(source: name, message: "\(id): " + Self.describe(entry) + ", \(note)", level: noteLevel, at: clock())
         }
         lastFilesParsed = parsed
 
@@ -668,7 +680,7 @@ public actor CodexLimitsSource: EndpointGatedSource, SavedValuesSource {
         var errors: [String] = []
         let listed = CodexSessionSource.rolloutFiles(under: URL(fileURLWithPath: home).appendingPathComponent("sessions"), errors: &errors)
         for error in errors {
-            log?.append(source: name, message: "\(home): \(error)", at: clock())
+            log?.append(source: name, message: "\(home): \(error)", level: .error, at: clock())
         }
         let present = Set(listed.map(\.path))
         var cache = (files[home] ?? [:]).filter { present.contains($0.key) }
@@ -681,7 +693,7 @@ public actor CodexLimitsSource: EndpointGatedSource, SavedValuesSource {
                 snapshot = cached.snapshot
             } else {
                 guard let data = FileManager.default.contents(atPath: file.path) else {
-                    log?.append(source: name, message: "\(home): error: cannot read \(file.path)", at: clock())
+                    log?.append(source: name, message: "\(home): error: cannot read \(file.path)", level: .error, at: clock())
                     continue
                 }
                 snapshot = CodexSessionParser.latestLimitSnapshot(in: data)
