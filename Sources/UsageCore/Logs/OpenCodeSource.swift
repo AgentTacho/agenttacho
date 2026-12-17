@@ -661,8 +661,18 @@ public actor OpenCodeSource: WindowSensitiveSource {
         // A special file must be refused before anything opens it: the
         // plain `open` behind `FileHandle` blocks forever on a FIFO with
         // no writer (spec 006 FR-005's failed-read path applies instead).
+        // SQLite opens the `-wal` and `-shm` siblings of a WAL-format
+        // database itself, and the `-journal` sibling of a rollback-journal
+        // one when it detects a hot journal, so a special file planted
+        // there hangs the read the same way and is refused before any
+        // open, too.
         guard isRegularDatabaseFile(path) else {
             throw SQLiteError(code: SQLITE_CANTOPEN, message: "not a regular file: \(path)")
+        }
+        for sibling in [path + "-wal", path + "-shm", path + "-journal"] {
+            guard !FileManager.default.fileExists(atPath: sibling) || isRegularDatabaseFile(sibling) else {
+                throw SQLiteError(code: SQLITE_CANTOPEN, message: "not a regular file: \(sibling)")
+            }
         }
         var db: OpaquePointer?
         let openCode = sqlite3_open_v2(openTarget(path: path), &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil)

@@ -1280,6 +1280,55 @@ func ms(_ text: String) -> Int64 { Int64(isoDate(text).timeIntervalSince1970 * 1
         #expect(third.staleHarnesses.isEmpty)
     }
 
+    /// FR-004 on a rolling window: a tracked no-bump completion whose row
+    /// falls below the live-id band keeps counting, because its absence
+    /// from the band proves nothing. The band moves with the window start,
+    /// so a later window is what makes the row below-band, and the record
+    /// stays even after the row is deleted.
+    @Test(arguments: [false, true]) func belowBandNoBumpCompletionKeepsCounting(twoX: Bool) async throws {
+        let home = try makeTempDirectory(twoX ? "opencode-belowband-2x" : "opencode-belowband-v1")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let db = try EitherLayoutFixture(directory: home.appendingPathComponent(".local/share/opencode"), twoX: twoX)
+        try db.addSession("ses_1", directory: "/tmp/oc-session-one")
+        // The row appears before the first window's start, inside its
+        // re-read margin, and completes inside the second window without
+        // its `time_updated` being bumped.
+        let streaming = ms("2026-10-11T23:30:00Z")
+        let completed = ms("2026-10-13T03:00:00Z")
+        try db.putMessage(id: "m", updated: streaming, data: db.assistant(created: streaming, completed: nil, input: 10))
+        let source = try OpenCodeSource(paths: Paths(home: home))
+        #expect(try await collect(source).records.isEmpty)
+
+        try db.putMessage(id: "m", updated: streaming,
+                          data: db.assistant(created: streaming, completed: completed, input: 10, output: 5))
+        #expect(try await collect(source).records.map(\.messageId) == ["m"])
+
+        // The window rolls forward past the row's `time_updated`: the
+        // live-id band now starts after the row was last updated, so only
+        // the below-band protection keeps the record.
+        let later = DateInterval(start: isoDate("2026-10-13T02:00:00Z"), end: window.end)
+        func collectInLaterWindow() async throws -> RecordBatch {
+            let output = try await source.collect(context: RefreshContext(configuration: Configuration(), window: later, now: now))
+            guard case .recordBatch(let batch) = output else {
+                Issue.record("expected a record batch")
+                return RecordBatch()
+            }
+            return batch
+        }
+        #expect(try await collectInLaterWindow().records.map(\.messageId) == ["m"])
+        #expect(try await collectInLaterWindow().records.map(\.messageId) == ["m"])
+
+        // Deleting the below-band row changes nothing: its absence from
+        // the band proves nothing, so the record keeps counting. The
+        // collects must succeed: a failed read would also keep the
+        // record, so issues and stale markers are asserted empty.
+        try db.deleteMessage(id: "m")
+        let afterDeletion = try await collectInLaterWindow()
+        #expect(afterDeletion.records.map(\.messageId) == ["m"])
+        #expect(afterDeletion.issues.isEmpty)
+        #expect(afterDeletion.staleHarnesses.isEmpty)
+    }
+
     /// FR-006, SC-004: profile databases matched through a wildcard entry
     /// are all read in one refresh, each attributing through its own
     /// `session_v2.directory`, and an unchanged match is not opened again
@@ -1798,6 +1847,52 @@ func registerProbeModule(_ db: OpaquePointer, _ counter: SQLCallCounter) -> Int3
         let error = readWithCounter(URL(fileURLWithPath: fifo), SQLCallCounter())
         #expect(error is OpenCodeSource.SQLiteError)
         #expect("\(error.map { "\($0)" } ?? "")".contains("not a regular file"))
+    }
+
+    /// A special file planted as the `-wal` sibling of a WAL-format
+    /// database is refused too: SQLite opens the sibling itself, and
+    /// opening a FIFO without a writer blocks forever, which no timeout
+    /// in the refresh would recover (spec 006 FR-005's failed-read path
+    /// applies).
+    @Test func specialFileAsTheWalSiblingIsRefused() throws {
+        let dir = try makeTempDirectory("opencode-wal-fifo")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // A checkpointed WAL fixture carries the WAL header bytes in its
+        // main file, so SQLite, not AgentTacho, would open the `-wal`
+        // sibling; remove the writer's side files first, as after OpenCode
+        // quits, and plant a FIFO in the sibling's place.
+        let fixture = try OpenCodeFixtureDB(directory: dir, journalMode: "WAL")
+        try fixture.addSession("ses_1", directory: "/tmp/session-dir")
+        try fixture.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+        let wal = dir.appendingPathComponent("opencode.db-wal").path
+        try? FileManager.default.removeItem(atPath: wal)
+        try? FileManager.default.removeItem(atPath: dir.appendingPathComponent("opencode.db-shm").path)
+        #expect(OpenCodeSource.isWalDatabase(path: fixture.url.path))
+        #expect(mkfifo(wal, 0o644) == 0)
+        let error = readWithCounter(fixture.url, SQLCallCounter())
+        #expect(error is OpenCodeSource.SQLiteError)
+        #expect("\(error.map { "\($0)" } ?? "")".contains("not a regular file"))
+        withExtendedLifetime(fixture) {}
+    }
+
+    /// A special file planted as the `-journal` sibling of a
+    /// rollback-journal database is refused for the same reason: SQLite
+    /// opens the sibling itself during hot-journal detection, and opening
+    /// a FIFO without a writer blocks forever (spec 006 FR-005's
+    /// failed-read path applies).
+    @Test func specialFileAsTheJournalSiblingIsRefused() throws {
+        let dir = try makeTempDirectory("opencode-journal-fifo")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // The fixture defaults to rollback-journal mode, the database
+        // shape whose hot-journal detection opens the `-journal` sibling.
+        let fixture = try OpenCodeFixtureDB(directory: dir)
+        try fixture.addSession("ses_1", directory: "/tmp/session-dir")
+        let journal = dir.appendingPathComponent("opencode.db-journal").path
+        #expect(mkfifo(journal, 0o644) == 0)
+        let error = readWithCounter(fixture.url, SQLCallCounter())
+        #expect(error is OpenCodeSource.SQLiteError)
+        #expect("\(error.map { "\($0)" } ?? "")".contains("not a regular file"))
+        withExtendedLifetime(fixture) {}
     }
 }
 
