@@ -57,8 +57,10 @@ public struct WildcardReport: Equatable, Sendable {
 
     /// The per-refresh lines for the folders that were not listed, the same
     /// in every session source (spec 035 FR-008).
-    public var listingLines: [String] {
-        listingErrors.map { "wildcard \"\(entry)\": cannot list \($0.path): \($0.reason)" }
+    public var listingMessages: [DiagnosticMessage] {
+        listingErrors.map {
+            DiagnosticMessage(level: .warning, text: "wildcard \"\(entry)\": cannot list \($0.path): \($0.reason)")
+        }
     }
 }
 

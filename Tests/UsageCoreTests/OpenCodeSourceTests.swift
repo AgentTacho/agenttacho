@@ -1439,8 +1439,22 @@ func ms(_ text: String) -> Int64 { Int64(isoDate(text).timeIntervalSince1970 * 1
         configuration.openCodeDirectories = ["~/no-such-opencode"]
         _ = try await collect(source, configuration)
         let text = try String(contentsOf: logURL, encoding: .utf8)
-        #expect(text.contains("[opencode] \(home.path)/.local/share/opencode: skipped, OpenCode not installed"))
-        #expect(text.contains("[opencode] \(home.path)/no-such-opencode: error: data directory not found"))
+        #expect(text.contains("INFO [opencode] \(home.path)/.local/share/opencode: skipped, OpenCode not installed"))
+        #expect(text.contains("ERROR [opencode] \(home.path)/no-such-opencode: error: data directory not found"))
+    }
+
+    /// A default data directory without a database is skipped quietly at
+    /// info level, so it stays out of the problems view (design 2026-12-16).
+    @Test func defaultDirectoryWithoutADatabaseLogsInfo() async throws {
+        let home = try makeTempDirectory("opencode-no-db")
+        defer { try? FileManager.default.removeItem(at: home) }
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".local/share/opencode"),
+                                                withIntermediateDirectories: true)
+        let logURL = home.appendingPathComponent("usage.log")
+        let source = try OpenCodeSource(paths: Paths(home: home), log: DiagnosticLog(fileURL: logURL))
+        _ = try await collect(source, Configuration())
+        let text = try String(contentsOf: logURL, encoding: .utf8)
+        #expect(text.contains("INFO [opencode] \(home.path)/.local/share/opencode: skipped, no opencode.db"))
     }
 }
 
@@ -2012,6 +2026,8 @@ func registerProbeModule(_ db: OpaquePointer, _ counter: SQLCallCounter) -> Int3
         try FileManager.default.createDirectory(at: gamma, withIntermediateDirectories: true)
         let batch = try await collect(home, [Self.entry, gamma.path], logURL: home.appendingPathComponent("usage.log"))
         #expect(batch.issues == ["OpenCode: no opencode.db in \(gamma.path)"])
+        let text = try String(contentsOf: home.appendingPathComponent("usage.log"), encoding: .utf8)
+        #expect(text.contains("ERROR [opencode] \(gamma.path): error: no opencode.db"))
         let source = try OpenCodeSource(paths: Paths(home: home))
         let locations = source.directories(for: Configuration(openCodeDirectories: [Self.entry, gamma.path]))
         #expect(locations.map(\.directory) == [home.appendingPathComponent(".local/share/opencode").path, gamma.path])
@@ -2115,7 +2131,7 @@ func registerProbeModule(_ db: OpaquePointer, _ counter: SQLCallCounter) -> Int3
         #expect(batch.records.isEmpty)
         #expect(batch.issues.isEmpty)
         let text = try String(contentsOf: logURL, encoding: .utf8)
-        #expect(text.contains("\(alpha.path): skipped, opencode.db is a link outside the directory"))
+        #expect(text.contains("WARN [opencode] \(alpha.path): skipped, opencode.db is a link outside the directory"))
     }
 
     /// FR-005: the cap line is logged once across refreshes.

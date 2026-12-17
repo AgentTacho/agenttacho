@@ -212,6 +212,8 @@ final class FakeCredentialReader: CredentialReader, @unchecked Sendable {
         #expect(out["acc-0"]?.state == .stale(lastGoodAt: nil, error: today))
         let logText = try String(contentsOf: log.fileURL, encoding: .utf8)
         #expect(logText.contains("fetch failed (transport): \(today) [NSURLErrorDomain -1009; underlying kCFErrorDomainCFNetwork -1009; stream error 50]"))
+        // A failed fetch is an error line, so it shows in the problems view.
+        #expect(logText.split(separator: "\n").contains { $0.contains(" ERROR [subscription] ") && $0.contains("fetch failed (transport)") })
         #expect(!logText.contains(Self.secret))
         #expect(!String(describing: out).contains("NSURLErrorDomain"))
     }
@@ -663,6 +665,10 @@ final class FakeCredentialReader: CredentialReader, @unchecked Sendable {
         #expect(unreadable["acc-0"]?.quickRetryAt == nil)
         // Not classified: no failed request is logged (FR-002).
         #expect(!(try String(contentsOf: log.fileURL, encoding: .utf8)).contains("fetch failed"))
+        // A credential read failure is an error line, so it shows in the
+        // problems view (design 2026-12-16).
+        let unreadableText = try String(contentsOf: log.fileURL, encoding: .utf8)
+        #expect(unreadableText.split(separator: "\n").contains { $0.contains(" ERROR [subscription] ") && $0.contains("credential read failed") })
     }
     /// Values shown stale by a failure before a request never become
     /// unmarked again, and a pending quick retry is dropped (spec 010

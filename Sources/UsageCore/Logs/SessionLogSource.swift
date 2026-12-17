@@ -115,23 +115,23 @@ public actor SessionLogSource: WindowSensitiveSource {
         // An additional directory never fails the source or adds a problem:
         // its notes go to the log only (spec 035 FR-008).
         for note in scan.additionalNotes {
-            log?.append(source: name, message: note)
+            log?.append(source: name, message: note, level: .warning)
         }
         // One line per wildcard entry, so a user can tell whether it matched
         // (spec 035 FR-016), and the cap line when it is due (FR-005).
         for report in resolution.wildcards {
-            log?.append(source: name, message: "wildcard \"\(report.entry)\": \(report.matched) folder(s) matched")
-            for line in report.listingLines {
-                log?.append(source: name, message: line)
+            log?.append(source: name, message: "wildcard \"\(report.entry)\": \(report.matched) folder(s) matched", level: .info)
+            for message in report.listingMessages {
+                log?.append(source: name, message: message.text, level: message.level)
             }
         }
-        for line in capLog.lines(for: resolution.wildcards, configuration: context.configuration) {
-            log?.append(source: name, message: line)
+        for message in capLog.messages(for: resolution.wildcards, configuration: context.configuration) {
+            log?.append(source: name, message: message.text, level: message.level)
         }
         // `errors` holds main directories only, so this fails only when
         // nothing could be scanned and a main directory reported the error.
         if scan.scannedDirectories == 0, !scan.errors.isEmpty {
-            log?.append(source: name, message: "error: no log directory could be scanned: " + scan.errors.joined(separator: "; "))
+            log?.append(source: name, message: "error: no log directory could be scanned: " + scan.errors.joined(separator: "; "), level: .error)
             throw ScanFailure(description: "no log directory could be scanned: " + scan.errors.joined(separator: "; "))
         }
         let pricer = PriceTable.effective(builtIn: builtInPrices, imported: importedPrices?.current ?? .empty,
@@ -171,7 +171,8 @@ public actor SessionLogSource: WindowSensitiveSource {
         // the memory keeps that bounded (spec 038 FR-007, SC-005).
         matchMemory = attributor.matchMemory
         for account in attributor.drainSitOutAccounts() {
-            log?.append(source: name, message: Attributor.sitOutLogLine(account: account))
+            let message = Attributor.sitOutLogLine(account: account)
+            log?.append(source: name, message: message.text, level: message.level)
         }
         // Appended in place: the session records' buffer is not copied.
         var records = sessionRecords
@@ -182,13 +183,14 @@ public actor SessionLogSource: WindowSensitiveSource {
         if !scan.errors.isEmpty {
             message += ", scanner errors: " + scan.errors.joined(separator: "; ")
         }
-        log?.append(source: name, message: message)
-        for line in classifierLogLines(classifier) {
-            log?.append(source: name, message: line)
+        log?.append(source: name, message: message, level: scan.errors.isEmpty ? .info : .warning)
+        for message in classifierLogLines(classifier) {
+            log?.append(source: name, message: message.text, level: message.level)
         }
         let notes = index.drainProjectNotes()
         if !notes.isEmpty {
-            log?.append(source: name, message: Self.summarizeProjectNotes(notes))
+            let message = Self.summarizeProjectNotes(notes)
+            log?.append(source: name, message: message.text, level: message.level)
         }
         return .records(records)
     }
@@ -239,30 +241,41 @@ public actor SessionLogSource: WindowSensitiveSource {
     /// directory timed out, was busy or skipped; a too-large log once per
     /// file; a possible double recording once per session. Only working
     /// directories, counts and session ids are logged, never row content.
-    private func classifierLogLines(_ step: ClassifierStepResult) -> [String] {
-        var lines: [String] = []
+    /// Problem lines are warnings; a healthy summary is info, so a routine
+    /// refresh stays out of the Log tab's problems view (design 2026-12-16).
+    private func classifierLogLines(_ step: ClassifierStepResult) -> [DiagnosticMessage] {
+        var lines: [DiagnosticMessage] = []
         let stats = step.indexStats
         // Once per directory until a check of it finishes again (FR-012).
         for directory in step.newlyTimedOut {
-            lines.append(String(format: "decision log check of %@ did not finish within %.0f s; tried again on a later refresh",
-                                directory, probe.timeout))
+            lines.append(DiagnosticMessage(level: .warning,
+                                           text: String(format: "decision log check of %@ did not finish within %.0f s; tried again on a later refresh",
+                                                        directory, probe.timeout)))
         }
         for path in stats.tooLargePaths where loggedTooLarge.insert(path).inserted {
-            lines.append("decision log in \((path as NSString).deletingLastPathComponent) skipped: larger than \(DecisionLogProbe.maximumSize / (1024 * 1024)) MB")
+            lines.append(DiagnosticMessage(level: .warning,
+                                           text: "decision log in \((path as NSString).deletingLastPathComponent) skipped: larger than \(DecisionLogProbe.maximumSize / (1024 * 1024)) MB"))
         }
         for path in stats.tooManyRowsPaths where loggedTooLarge.insert(path).inserted {
-            lines.append("decision log in \((path as NSString).deletingLastPathComponent) skipped: more than \(classifierIndex.maximumRowsPerLog) rows")
+            lines.append(DiagnosticMessage(level: .warning,
+                                           text: "decision log in \((path as NSString).deletingLastPathComponent) skipped: more than \(classifierIndex.maximumRowsPerLog) rows"))
         }
         for path in stats.tooManyModelsPaths where loggedTooLarge.insert(path).inserted {
-            lines.append("decision log in \((path as NSString).deletingLastPathComponent) skipped: more than \(classifierIndex.maximumModelsPerLog) models")
+            lines.append(DiagnosticMessage(level: .warning,
+                                           text: "decision log in \((path as NSString).deletingLastPathComponent) skipped: more than \(classifierIndex.maximumModelsPerLog) models"))
         }
         if let summary = Self.classifierSummaryLine(stats, step.attribution) {
-            lines.append(summary)
+            // A healthy check is routine info, so it stays out of the Log
+            // tab's problems view; a problem anywhere in it makes it a
+            // warning (design 2026-12-16).
+            let healthy = stats.timedOut == 0 && stats.busy == 0 && stats.skipped == 0 && stats.unreadable == 0
+            lines.append(DiagnosticMessage(level: healthy ? .info : .warning, text: summary))
         }
         for key in step.attribution.doubleRecordingSessions.sorted() where loggedDoubleRecording.insert(key).inserted {
             // A session file path stands in for a missing session id; it is
             // no working directory, so it is not logged (FR-013).
-            lines.append("possible double recording: \(key.loggable) has a session record and a classifier row with the same token counts")
+            lines.append(DiagnosticMessage(level: .warning,
+                                           text: "possible double recording: \(key.loggable) has a session record and a classifier row with the same token counts"))
         }
         // A log is forgotten when its directory is no longer checked, a
         // session when it left the window, so the sets do not grow with
@@ -332,13 +345,13 @@ public actor SessionLogSource: WindowSensitiveSource {
 
     /// One line for all project fallbacks of a refresh: deleted scratch
     /// directories are common and must not flood the log.
-    static func summarizeProjectNotes(_ notes: [String]) -> String {
+    static func summarizeProjectNotes(_ notes: [String]) -> DiagnosticMessage {
         let shown = 5
         let details = notes.prefix(shown).map { $0.replacingOccurrences(of: "project fallback for ", with: "") }
         var text = "project fallback for \(notes.count) working director\(notes.count == 1 ? "y" : "ies"): "
             + details.joined(separator: "; ")
         if notes.count > shown { text += "; and \(notes.count - shown) more" }
-        return text
+        return DiagnosticMessage(level: .warning, text: text)
     }
 
     /// Drops the index. During a scan the reset waits for the scan's end, so
@@ -355,7 +368,7 @@ public actor SessionLogSource: WindowSensitiveSource {
     private func resetIndex() {
         index.reset()
         classifierIndex.reset()
-        log?.append(source: name, message: "collection start moved earlier, index reset")
+        log?.append(source: name, message: "collection start moved earlier, index reset", level: .info)
     }
 
     /// Ends a `collect`, after its records, figures and log line were

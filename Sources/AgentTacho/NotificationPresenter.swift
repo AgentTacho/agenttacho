@@ -251,7 +251,7 @@ final class NotificationPresenter {
             let description = describe(crossing)
             center.add(request) { error in
                 if let error {
-                    log.append(source: "notifications", message: "failed: \(description): \(error.localizedDescription)")
+                    log.append(source: "notifications", message: "failed: \(description): \(error.localizedDescription)", level: .error)
                 } else {
                     log.append(source: "notifications", message: "sent: \(description)")
                 }
@@ -273,7 +273,7 @@ final class NotificationPresenter {
         let subject = CredentialAlertEvent.deliver(alert).logMessage
         UNUserNotificationCenter.current().add(request) { [weak self] error in
             if let error {
-                log.append(source: "notifications", message: "credential failed: \(subject): \(error.localizedDescription)")
+                log.append(source: "notifications", message: "credential failed: \(subject): \(error.localizedDescription)", level: .error)
             } else {
                 log.append(source: "notifications", message: "credential sent: \(subject)")
                 // Only a posted notification that is still current logs its
@@ -298,7 +298,7 @@ final class NotificationPresenter {
         let subject = alert.logMessage(suppressed: false)
         UNUserNotificationCenter.current().add(request) { error in
             if let error {
-                log.append(source: "notifications", message: "failed: \(subject): \(error.localizedDescription)")
+                log.append(source: "notifications", message: "failed: \(subject): \(error.localizedDescription)", level: .error)
             } else {
                 log.append(source: "notifications", message: subject)
             }

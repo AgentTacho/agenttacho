@@ -287,6 +287,8 @@ func totalTokens(_ records: [UsageRecord], account: String?) -> Int {
         #expect(lines.count == 1)
         let line = try #require(lines.first)
         #expect(line.contains("decision logs read 1 (found 1, checked 1, timed out 0, busy 0, skipped 0)"))
+        // A healthy summary is info, so it stays out of the problems view.
+        #expect(line.contains(" INFO [sessionLogs] "))
         #expect(line.contains("rows counted 3, assigned 2, unassigned 1, in new lines: without usage 1, malformed 1"))
         // FR-013: no row content, tool name or log file name.
         for logged in s.logLines() {
@@ -299,6 +301,7 @@ func totalTokens(_ records: [UsageRecord], account: String?) -> Int {
         let second = s.logLines().filter { $0.contains("decision logs read") }
         #expect(second.count == 2)
         #expect(second.last?.contains("decision logs read 0 (found 1, checked 1, timed out 0, busy 0, skipped 0), rows counted 3, assigned 2, unassigned 1, in new lines: without usage 0, malformed 0") == true)
+        #expect(second.last?.contains(" INFO [sessionLogs] ") == true)
     }
 
     /// FR-013: a session record and a covered row with the same four
@@ -354,11 +357,14 @@ func totalTokens(_ records: [UsageRecord], account: String?) -> Int {
         #expect(totalTokens(records, account: "acc-gw") == 80_168)
         let hung = s.logLines().filter { $0.contains("did not finish") }
         #expect(hung.count == 1)
+        #expect(hung.allSatisfy { $0.contains(" WARN [sessionLogs] ") })
         #expect(hung.first?.contains(s.work.path) == true)
         let summaries = s.logLines().filter { $0.contains("decision logs read") }
         #expect(summaries.count == 2)
         #expect(summaries.first?.contains("timed out 1, busy 0") == true)
         #expect(summaries.last?.contains("timed out 0, busy 1") == true)
+        // A summary with a problem is a warning, so it stays in the view.
+        #expect(summaries.allSatisfy { $0.contains(" WARN [sessionLogs] ") })
     }
 
     /// FR-012: rows already read from a directory that later hangs keep

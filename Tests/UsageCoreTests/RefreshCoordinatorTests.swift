@@ -323,6 +323,10 @@ func waitUntil(timeout: TimeInterval = 5, _ condition: () async -> Bool) async -
         #expect(second.subscriptions["acc-max"]?.state == .stale(lastGoodAt: fetched, error: "boom"))
         #expect(second.subscriptions["acc-max"]?.status == status)
         #expect(second.lastSuccessfulRefreshAt == first.generatedAt)
+        // The source failure is an error line, so it shows in the problems
+        // view (design 2026-12-16).
+        let logText = try String(contentsOf: dir.appendingPathComponent("usage.log"), encoding: .utf8)
+        #expect(logText.contains(" ERROR [subscription-2] error: boom"))
     }
 
     @Test func earlierAlignedWindowRerunsLogSourceWithinTheSameRefresh() async throws {

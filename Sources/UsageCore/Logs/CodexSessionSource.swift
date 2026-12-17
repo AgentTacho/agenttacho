@@ -216,19 +216,22 @@ public actor CodexSessionSource: WindowSensitiveSource {
                 // 034 research R8); an additional one is "not found" (spec
                 // 035 FR-008).
                 let reason = location.isDefault ? "Codex not installed" : location.isMain ? "home not found" : "not found"
-                steps.append(.log("\(location.directory): skipped, \(reason)"))
+                steps.append(.log(DiagnosticMessage(level: location.isDefault ? .info : .warning,
+                                                    text: "\(location.directory): skipped, \(reason)")))
                 continue
             }
             guard fm.isReadableFile(atPath: location.directory) else {
                 // Only a main home adds an issue (spec 035 FR-008).
                 if location.isMain { steps.append(.issue("Codex: home not readable: \(location.directory)")) }
-                steps.append(.log("\(location.directory): error: home not readable"))
+                steps.append(.log(DiagnosticMessage(level: location.isMain ? .error : .warning,
+                                                    text: "\(location.directory): error: home not readable")))
                 continue
             }
             let home = Attributor.canonical(location.directory)
             // Two configured paths to the same home: scan it once (FR-003).
             guard seenHomes.insert(home).inserted else {
-                steps.append(.log("\(location.directory): skipped, same home as an earlier location"))
+                steps.append(.log(DiagnosticMessage(level: .info,
+                                                    text: "\(location.directory): skipped, same home as an earlier location")))
                 continue
             }
             let sessions = URL(fileURLWithPath: home).appendingPathComponent("sessions")
@@ -237,13 +240,15 @@ public actor CodexSessionSource: WindowSensitiveSource {
             // skipped (spec 035 FR-006, FR-009).
             if !location.isMain, fm.fileExists(atPath: sessions.path),
                !Attributor.canonical(sessions.path).hasPrefix(home == "/" ? "/" : home + "/") {
-                steps.append(.log("\(location.directory): skipped, sessions is a link outside the directory"))
+                steps.append(.log(DiagnosticMessage(level: .warning,
+                                                    text: "\(location.directory): skipped, sessions is a link outside the directory")))
                 continue
             }
             var scanErrors: [String] = []
             let rollouts = Self.rolloutFiles(under: sessions, errors: &scanErrors)
             for error in scanErrors {
-                steps.append(.log("\(location.directory): error: \(error)"))
+                steps.append(.log(DiagnosticMessage(level: location.isMain ? .error : .warning,
+                                                    text: "\(location.directory): error: \(error)")))
             }
             if location.isMain { steps += scanErrors.map(Step.issue) }
             for file in rollouts {
@@ -282,7 +287,7 @@ public actor CodexSessionSource: WindowSensitiveSource {
         for step in steps {
             switch step {
             case .log(let message):
-                log?.append(source: name, message: message)
+                log?.append(source: name, message: message.text, level: message.level)
             case .issue(let issue):
                 issues.append(issue)
             case .read(let index):
@@ -290,7 +295,8 @@ public actor CodexSessionSource: WindowSensitiveSource {
                 let file = job.file
                 guard let result = results[index] else {
                     if job.location.isMain { issues.append("Codex: cannot read \(file.path)") }
-                    log?.append(source: name, message: "\(job.location.directory): error: cannot read \(file.path)")
+                    log?.append(source: name, message: "\(job.location.directory): error: cannot read \(file.path)",
+                                level: job.location.isMain ? .error : .warning)
                     continue
                 }
                 // A sat-out session that grew is still the retry of the
@@ -383,7 +389,8 @@ public actor CodexSessionSource: WindowSensitiveSource {
         lastHints = hints
         matchMemory = attributor.matchMemory
         for account in attributor.drainSitOutAccounts() {
-            log?.append(source: name, message: Attributor.sitOutLogLine(account: account))
+            let message = Attributor.sitOutLogLine(account: account)
+            log?.append(source: name, message: message.text, level: message.level)
         }
 
         // Main homes and literal entries keep their line per home; the
@@ -391,30 +398,31 @@ public actor CodexSessionSource: WindowSensitiveSource {
         // FR-016). A matched home that failed has its own line above.
         for home in perHome {
             if case .wildcard = home.origin { continue }
-            log?.append(source: name, message: "\(home.location): \(countByHome[home.home] ?? 0) record(s) in window, \(home.filesRead) file(s) read")
+            log?.append(source: name, message: "\(home.location): \(countByHome[home.home] ?? 0) record(s) in window, \(home.filesRead) file(s) read", level: .info)
         }
         for report in resolution.wildcards {
             let matched = perHome.filter { $0.origin == .wildcard(entry: report.entry) }
             let inWindow = matched.reduce(0) { $0 + (countByHome[$1.home] ?? 0) }
             let read = matched.reduce(0) { $0 + $1.filesRead }
             log?.append(source: name, message: "wildcard \"\(report.entry)\": \(report.matched) folder(s) matched, \(inWindow) record(s) in window, \(read) file(s) read")
-            for line in report.listingLines {
-                log?.append(source: name, message: line)
+            for message in report.listingMessages {
+                log?.append(source: name, message: message.text, level: message.level)
             }
         }
-        for line in capLog.lines(for: resolution.wildcards, configuration: configuration) {
-            log?.append(source: name, message: line)
+        for message in capLog.messages(for: resolution.wildcards, configuration: configuration) {
+            log?.append(source: name, message: message.text, level: message.level)
         }
         let notes = projects.drainNotes()
         if !notes.isEmpty {
-            log?.append(source: name, message: SessionLogSource.summarizeProjectNotes(notes))
+            let message = SessionLogSource.summarizeProjectNotes(notes)
+            log?.append(source: name, message: message.text, level: message.level)
         }
         // The number of homes that existed and were read, main and
         // additional, tells whether a wildcard entry matched (FR-016). The
         // CPU seconds close it (spec 039 FR-007).
         log?.append(source: name, message: String(format: "%ld home(s) read, %ld session(s), %ld record(s) since collection start, %ld file(s) parsed, %.3f s, cpu %.1f s",
                                                   perHome.count, files.count, records.count, parsed, Date().timeIntervalSince(started),
-                                                  ProcessResources.cpuSeconds() - cpuStarted))
+                                                  ProcessResources.cpuSeconds() - cpuStarted), level: .info)
         return .recordBatch(RecordBatch(records: records, issues: issues))
     }
 
@@ -463,7 +471,7 @@ public actor CodexSessionSource: WindowSensitiveSource {
     /// What step 1 decided, in order: replayed by step 3, so log lines,
     /// issues and per-home counts come out as before.
     private enum Step {
-        case log(String)
+        case log(DiagnosticMessage)
         case issue(String)
         /// The read of `jobs[index]`.
         case read(Int)
@@ -548,7 +556,7 @@ public actor CodexSessionSource: WindowSensitiveSource {
     private func reset() {
         files = [:]
         outsideSessions = [:]
-        log?.append(source: name, message: "collection start moved earlier, cache reset")
+        log?.append(source: name, message: "collection start moved earlier, cache reset", level: .info)
     }
 
     // MARK: - Scanning
