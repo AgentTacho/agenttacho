@@ -53,6 +53,12 @@ public struct ClassifierIndexStats: Equatable, Sendable {
     public var logsRead = 0
     public var timedOut = 0
     public var busy = 0
+    /// The problem part of `busy`: a check still in flight from an earlier
+    /// refresh, or the stuck cap holding back a directory whose check never
+    /// finished in time. A deferral by the per-refresh limit of new checks
+    /// is routine and not part of it (design 2026-12-16, amended
+    /// 2026-12-18).
+    public var stuck = 0
     /// Logs that are not regular files, too large or with too many rows
     /// (FR-001).
     public var skipped = 0
@@ -229,6 +235,9 @@ public final class ClassifierLogIndex {
                 stats.timedOut += 1
             case .busy:
                 stats.busy += 1
+                // A stuck check, not a routine per-refresh deferral
+                // (design 2026-12-16, amended 2026-12-18).
+                if !report.deferredByLimit.contains(raw) { stats.stuck += 1 }
             }
         }
         // Remember which spellings resolved to each log.

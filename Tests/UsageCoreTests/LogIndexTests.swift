@@ -560,10 +560,41 @@ extension FileHandle {
         let logLines = try String(contentsOf: logURL, encoding: .utf8).split(separator: "\n")
         let fallback = logLines.filter { $0.contains("project fallback") }
         #expect(fallback.count == 1)
-        #expect(fallback.first?.contains(" WARN [sessionLogs] ") == true)
+        // A deleted directory alone is routine info, so the line stays out
+        // of the Log tab's problems view (design 2026-12-16, amended
+        // 2026-12-18).
+        #expect(fallback.first?.contains(" INFO [sessionLogs] ") == true)
         #expect(fallback.first?.contains("7 working directories") == true)
         #expect(fallback.first?.contains("/nonexistent/scratch-1: directory not found") == true)
         #expect(fallback.first?.contains("and 2 more") == true)
+    }
+
+    /// An unreadable `.git` file is a problem, so the fallback line is a
+    /// warning even when deleted directories ride along in it (design
+    /// 2026-12-16, amended 2026-12-18).
+    @Test func unreadableGitFileKeepsTheProjectFallbackLineAWarning() async throws {
+        let root = try makeTempDirectory("source-project-notes-warn")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let broken = root.appendingPathComponent("broken")
+        try FileManager.default.createDirectory(at: broken, withIntermediateDirectories: true)
+        try Data("not a pointer\n".utf8).write(to: broken.appendingPathComponent(".git"))
+        let file = root.appendingPathComponent(".claude/projects/p/s.jsonl")
+        let lines = [
+            record(id: "b1", at: "2026-10-12T10:01:00Z", cwd: broken.path),
+            record(id: "n1", at: "2026-10-12T10:02:00Z", cwd: "/nonexistent/scratch"),
+        ]
+        try writeRecords(lines, to: file)
+        try FileManager.default.setAttributes([.modificationDate: isoDate("2026-10-12T12:00:00Z")], ofItemAtPath: file.path)
+        let logURL = root.appendingPathComponent("usage.log")
+        let source = try SessionLogSource(paths: Paths(home: root), log: DiagnosticLog(fileURL: logURL), builtInPrices: pricer)
+
+        _ = try await source.collect(context: RefreshContext(configuration: onDefaultDirectory, window: window, now: isoDate("2026-10-12T12:00:00Z")))
+
+        let logLines = try String(contentsOf: logURL, encoding: .utf8).split(separator: "\n")
+        let fallback = logLines.filter { $0.contains("project fallback") }
+        #expect(fallback.count == 1)
+        #expect(fallback.first?.contains(" WARN [sessionLogs] ") == true)
+        #expect(fallback.first?.contains("unreadable .git file") == true)
     }
 
     /// spec 038 FR-006, SC-004: an active session file that comes first and

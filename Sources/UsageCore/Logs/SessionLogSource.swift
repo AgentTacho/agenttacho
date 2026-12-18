@@ -242,7 +242,8 @@ public actor SessionLogSource: WindowSensitiveSource {
     /// file; a possible double recording once per session. Only working
     /// directories, counts and session ids are logged, never row content.
     /// Problem lines are warnings; a healthy summary is info, so a routine
-    /// refresh stays out of the Log tab's problems view (design 2026-12-16).
+    /// refresh stays out of the Log tab's problems view (design 2026-12-16,
+    /// amended 2026-12-18: a per-refresh deferral is healthy too).
     private func classifierLogLines(_ step: ClassifierStepResult) -> [DiagnosticMessage] {
         var lines: [DiagnosticMessage] = []
         let stats = step.indexStats
@@ -267,8 +268,10 @@ public actor SessionLogSource: WindowSensitiveSource {
         if let summary = Self.classifierSummaryLine(stats, step.attribution) {
             // A healthy check is routine info, so it stays out of the Log
             // tab's problems view; a problem anywhere in it makes it a
-            // warning (design 2026-12-16).
-            let healthy = stats.timedOut == 0 && stats.busy == 0 && stats.skipped == 0 && stats.unreadable == 0
+            // warning. A deferral by the per-refresh limit is not a
+            // problem, only a stuck check is (design 2026-12-16, amended
+            // 2026-12-18).
+            let healthy = stats.timedOut == 0 && stats.stuck == 0 && stats.skipped == 0 && stats.unreadable == 0
             lines.append(DiagnosticMessage(level: healthy ? .info : .warning, text: summary))
         }
         for key in step.attribution.doubleRecordingSessions.sorted() where loggedDoubleRecording.insert(key).inserted {
@@ -347,14 +350,18 @@ public actor SessionLogSource: WindowSensitiveSource {
     }
 
     /// One line for all project fallbacks of a refresh: deleted scratch
-    /// directories are common and must not flood the log.
-    static func summarizeProjectNotes(_ notes: [String]) -> DiagnosticMessage {
+    /// directories are common and must not flood the log. The line is a
+    /// warning only when a fallback is one: a deleted directory alone is
+    /// routine info, so it stays out of the problems view (design
+    /// 2026-12-16, amended 2026-12-18).
+    static func summarizeProjectNotes(_ notes: [ProjectFallbackNote]) -> DiagnosticMessage {
         let shown = 5
-        let details = notes.prefix(shown).map { $0.replacingOccurrences(of: "project fallback for ", with: "") }
+        let details = notes.prefix(shown).map { $0.text.replacingOccurrences(of: "project fallback for ", with: "") }
         var text = "project fallback for \(notes.count) working director\(notes.count == 1 ? "y" : "ies"): "
             + details.joined(separator: "; ")
         if notes.count > shown { text += "; and \(notes.count - shown) more" }
-        return DiagnosticMessage(level: .warning, text: text)
+        let level: LogLevel = notes.contains { $0.level == .warning } ? .warning : .info
+        return DiagnosticMessage(level: level, text: text)
     }
 
     /// Drops the index. During a scan the reset waits for the scan's end, so

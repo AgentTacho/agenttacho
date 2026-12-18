@@ -367,6 +367,28 @@ func totalTokens(_ records: [UsageRecord], account: String?) -> Int {
         #expect(summaries.allSatisfy { $0.contains(" WARN [sessionLogs] ") })
     }
 
+    /// A deferral by the per-refresh limit is routine: the summary line
+    /// stays info, so a fleet of working directories does not fill the
+    /// problems view (design 2026-12-16, amended 2026-12-18).
+    @Test func limitDeferralsKeepTheSummaryLineInfo() async throws {
+        let probe = DecisionLogProbe(timeout: 0.2, maximumChecksPerCall: 1, canonicalize: { "/canon" + $0 },
+                                     check: { _, _, _, _ in .absent })
+        let s = try ClassifierScenario("classifier-e2e-deferred", probe: probe)
+        try s.installProbeSession()
+        let second = try Fixtures.lines("classifier/probe-session.jsonl").map {
+            $0.replacingOccurrences(of: "probe", with: "second")
+                .replacingOccurrences(of: "/fixture/W", with: "/second-W")
+        }
+        try s.writeSession(second, name: "second.jsonl")
+
+        _ = try await s.collect()
+
+        let summaries = s.logLines().filter { $0.contains("decision logs read") }
+        #expect(summaries.count == 1)
+        #expect(summaries.first?.contains("busy 1") == true)
+        #expect(summaries.first?.contains(" INFO [sessionLogs] ") == true)
+    }
+
     /// FR-012: rows already read from a directory that later hangs keep
     /// counting and keep their account.
     @Test func rowsOfAHungDirectoryKeepCounting() async throws {

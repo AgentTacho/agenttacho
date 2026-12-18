@@ -15,6 +15,20 @@ public struct Project: Equatable, Hashable, Sendable {
     }
 }
 
+/// One fallback the project resolver took for a working directory, with the
+/// level its summary line carries: a deleted directory is routine info, so
+/// it stays out of the Log tab's problems view, while an unreadable or empty
+/// `.git` file is a warning (design 2026-12-16, amended 2026-12-18).
+public struct ProjectFallbackNote: Equatable, Sendable {
+    /// "project fallback for <cwd>: <reason>"
+    public var text: String
+    public var level: LogLevel
+    public init(text: String, level: LogLevel) {
+        self.text = text
+        self.level = level
+    }
+}
+
 /// Maps a session's working directory to its `Project`. Results are cached
 /// per `cwd` string, so each directory touches the file system once per
 /// resolver lifetime. Not thread-safe; `LogIndex` owns one and calls it from
@@ -22,7 +36,7 @@ public struct Project: Equatable, Hashable, Sendable {
 public final class ProjectResolver {
     private let fileManager: FileManager
     private var cache: [String: Project] = [:]
-    private var notes: [String] = []
+    private var notes: [ProjectFallbackNote] = []
     /// File system walks performed so far (cache misses).
     public private(set) var lookups = 0
 
@@ -41,7 +55,7 @@ public final class ProjectResolver {
     }
 
     /// Returns and clears the fallback notes collected since the last call.
-    public func drainNotes() -> [String] {
+    public func drainNotes() -> [ProjectFallbackNote] {
         defer { notes = [] }
         return notes
     }
@@ -66,7 +80,9 @@ public final class ProjectResolver {
             }
             let parent = (dir as NSString).deletingLastPathComponent
             if parent == dir || parent.isEmpty {
-                if missing { notes.append("project fallback for \(cwd): directory not found") }
+                if missing {
+                    notes.append(ProjectFallbackNote(text: "project fallback for \(cwd): directory not found", level: .info))
+                }
                 return Project(rootPath: cwd)
             }
             dir = parent
@@ -79,12 +95,12 @@ public final class ProjectResolver {
     private func project(forGitFile git: String, in dir: String, cwd: String) -> Project {
         guard let text = try? String(contentsOfFile: git, encoding: .utf8),
               let line = text.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix("gitdir:") }) else {
-            notes.append("project fallback for \(cwd): unreadable .git file at \(git)")
+            notes.append(ProjectFallbackNote(text: "project fallback for \(cwd): unreadable .git file at \(git)", level: .warning))
             return Project(rootPath: cwd)
         }
         var gitdir = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces)
         guard !gitdir.isEmpty else {
-            notes.append("project fallback for \(cwd): empty gitdir in \(git)")
+            notes.append(ProjectFallbackNote(text: "project fallback for \(cwd): empty gitdir in \(git)", level: .warning))
             return Project(rootPath: cwd)
         }
         if !gitdir.hasPrefix("/") { gitdir = (dir as NSString).appendingPathComponent(gitdir) }

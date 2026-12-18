@@ -117,8 +117,12 @@ import Testing
         #expect(resolver.project(forCwd: broken.path) == Project(rootPath: clean(broken)))
         let notes = resolver.drainNotes()
         #expect(notes.count == 2)
-        #expect(notes.first?.hasPrefix("project fallback for \((gone as NSString).standardizingPath): directory not found") == true)
-        #expect(notes.last?.hasPrefix("project fallback for \(clean(broken)): unreadable .git file") == true)
+        #expect(notes.first?.text.hasPrefix("project fallback for \((gone as NSString).standardizingPath): directory not found") == true)
+        // A deleted directory is routine info, an unreadable `.git` file a
+        // warning (design 2026-12-16, amended 2026-12-18).
+        #expect(notes.first?.level == .info)
+        #expect(notes.last?.text.hasPrefix("project fallback for \(clean(broken)): unreadable .git file") == true)
+        #expect(notes.last?.level == .warning)
         #expect(resolver.drainNotes().isEmpty)
     }
 

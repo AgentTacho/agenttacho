@@ -52,7 +52,9 @@ import Testing
     }
 
     /// FR-012: a timed-out or busy directory keeps its rows, while its last
-    /// canonical directory is still reported.
+    /// canonical directory is still reported. A busy result raises `stuck`,
+    /// a per-refresh deferral does not (design 2026-12-16, amended
+    /// 2026-12-18).
     @Test(arguments: [ProbeResult.timedOut, .busy])
     func timedOutOrBusyDirectoryKeepsItsRows(_ result: ProbeResult) throws {
         let index = ClassifierLogIndex()
@@ -61,6 +63,21 @@ import Testing
                                  window: window)
         #expect(index.entries[Self.path]?.rows.count == 1)
         #expect(stats.timedOut + stats.busy == 1)
+        #expect(stats.stuck == (result == .busy ? 1 : 0))
+    }
+
+    /// FR-012: a deferral by the per-refresh limit of new checks is busy in
+    /// the summary line but routine for its level, so `stuck` stays 0
+    /// (design 2026-12-16, amended 2026-12-18).
+    @Test func limitDeferralCountsAsBusyButNotAsStuck() throws {
+        let index = ClassifierLogIndex()
+        _ = index.update(report: report(line()), window: window)
+        let stats = index.update(report: ProbeReport(results: [Self.directory: .busy],
+                                                     canonical: [Self.directory: Self.directory],
+                                                     deferredByLimit: [Self.directory]),
+                                 window: window)
+        #expect(stats.busy == 1)
+        #expect(stats.stuck == 0)
     }
 
     /// FR-001: a log that is no regular file or too large stops counting.

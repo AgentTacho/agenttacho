@@ -276,6 +276,8 @@ import Testing
 
         let deferred = probe.check(directories: ["/c", "/healthy"], known: [:])
         #expect(deferred.results["/c"] == .busy)
+        // The stuck kind, not a per-refresh deferral (design 2026-12-18).
+        #expect(deferred.deferredByLimit.isEmpty)
         #expect(gate.calls("/canon/c") == 0)
         #expect(deferred.results["/healthy"] == .absent)
         #expect(gate.calls("/canon/healthy") == 2)
@@ -286,6 +288,26 @@ import Testing
         let later = waitUntilIdle(probe, "/c")
         #expect(later.results["/c"] == .absent)
         #expect(gate.calls("/canon/c") == 1)
+    }
+
+    /// FR-012: at most `maximumChecksPerCall` new checks start in one
+    /// call; the rest are reported busy as a routine deferral and are
+    /// checked first on the next call, so they do not make the summary
+    /// line a warning (design 2026-12-16, amended 2026-12-18).
+    @Test func directoriesBeyondThePerCallLimitAreABenignBusy() {
+        let probe = DecisionLogProbe(timeout: 0.2, maximumChecksPerCall: 1, canonicalize: { "/canon" + $0 },
+                                     check: { _, _, _, _ in .absent })
+        let first = probe.check(directories: ["/a", "/b"], known: [:])
+        #expect(first.results["/a"] == .absent)
+        #expect(first.results["/b"] == .busy)
+        #expect(first.deferredByLimit == ["/b"])
+        #expect(first.canonical["/b"] == nil)
+        // Never-started directories sort first, so the deferral is checked
+        // before a new one.
+        let second = probe.check(directories: ["/b", "/c"], known: [:])
+        #expect(second.results["/b"] == .absent)
+        #expect(second.results["/c"] == .busy)
+        #expect(second.deferredByLimit == ["/c"])
     }
 
     /// Waits until no check of `raw` is in flight, without starting one.
