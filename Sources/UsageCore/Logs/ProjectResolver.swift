@@ -72,6 +72,9 @@ public final class ProjectResolver {
             dir = parent
         }
         let missing = dir != cwd
+        // The .git search below walks further up and reassigns `dir`, so
+        // the walk's stopping point is kept for the note's level.
+        let nearestExisting = dir
         while true {
             let git = (dir as NSString).appendingPathComponent(".git")
             var gitIsDirectory: ObjCBool = false
@@ -81,7 +84,22 @@ public final class ProjectResolver {
             let parent = (dir as NSString).deletingLastPathComponent
             if parent == dir || parent.isEmpty {
                 if missing {
-                    notes.append(ProjectFallbackNote(text: "project fallback for \(cwd): directory not found", level: .info))
+                    // `fileExists` is false for an absent directory and for
+                    // one that a search-permission failure hides alike: when
+                    // the nearest existing ancestor denies search, the walk
+                    // could determine nothing below it, so the note stays a
+                    // warning and names the blocking ancestor instead of the
+                    // routine info of a deleted directory (design 2026-12-18).
+                    // A failure hidden inside a symlink resolution or a macOS
+                    // privacy denial (TCC) stays invisible: the APIs cannot
+                    // tell it from absence, so such a case keeps the routine
+                    // info (design 2026-12-18).
+                    let undeterminable = !fileManager.isExecutableFile(atPath: nearestExisting)
+                    notes.append(ProjectFallbackNote(
+                        text: undeterminable
+                            ? "project fallback for \(cwd): directory not found or no search permission on \(nearestExisting)"
+                            : "project fallback for \(cwd): directory not found",
+                        level: undeterminable ? .warning : .info))
                 }
                 return Project(rootPath: cwd)
             }

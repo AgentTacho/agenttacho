@@ -293,7 +293,11 @@ public actor SessionLogSource: WindowSensitiveSource {
     /// was found and no directory timed out, was busy or skipped (spec 045
     /// FR-013). Rows counted, assigned and unassigned cover every row kept;
     /// lines without usage and malformed lines are those of the bytes read
-    /// in this refresh, so a skipped line is reported once.
+    /// in this refresh, so a skipped line is reported once. Only when it
+    /// happened, the stuck checks are named, so the busy count can be
+    /// decomposed into stuck checks and routine deferrals, and the
+    /// unreadable logs follow as the line's last segment (design
+    /// 2026-12-18).
     static func classifierSummaryLine(_ stats: ClassifierIndexStats, _ attribution: ClassifierAttributionResult) -> String? {
         guard stats.logsFound > 0 || stats.timedOut > 0 || stats.busy > 0 || stats.skipped > 0 || stats.unreadable > 0 else {
             return nil
@@ -302,7 +306,9 @@ public actor SessionLogSource: WindowSensitiveSource {
                           stats.logsRead, stats.logsFound, stats.checked, stats.timedOut, stats.busy, stats.skipped,
                           attribution.records.count, attribution.assigned, attribution.unassigned, stats.withoutUsage, stats.malformed)
         // Only when it happened, so the usual line stays as it was.
-        return stats.unreadable > 0 ? line + String(format: ", unreadable %ld", stats.unreadable) : line
+        var text = stats.stuck > 0 ? line + String(format: ", stuck %ld", stats.stuck) : line
+        if stats.unreadable > 0 { text += String(format: ", unreadable %ld", stats.unreadable) }
+        return text
     }
 
     /// The directories a session file's shape lines may name: every
@@ -353,10 +359,14 @@ public actor SessionLogSource: WindowSensitiveSource {
     /// directories are common and must not flood the log. The line is a
     /// warning only when a fallback is one: a deleted directory alone is
     /// routine info, so it stays out of the problems view (design
-    /// 2026-12-16, amended 2026-12-18).
+    /// 2026-12-16, amended 2026-12-18). Warning notes come first among the
+    /// shown details, so the reason a line is a warning stays visible; the
+    /// order within a level is kept, and the count and the "and N more"
+    /// suffix still cover every note (design 2026-12-18).
     static func summarizeProjectNotes(_ notes: [ProjectFallbackNote]) -> DiagnosticMessage {
         let shown = 5
-        let details = notes.prefix(shown).map { $0.text.replacingOccurrences(of: "project fallback for ", with: "") }
+        let ordered = notes.filter { $0.level == .warning } + notes.filter { $0.level != .warning }
+        let details = ordered.prefix(shown).map { $0.text.replacingOccurrences(of: "project fallback for ", with: "") }
         var text = "project fallback for \(notes.count) working director\(notes.count == 1 ? "y" : "ies"): "
             + details.joined(separator: "; ")
         if notes.count > shown { text += "; and \(notes.count - shown) more" }

@@ -363,6 +363,9 @@ func totalTokens(_ records: [UsageRecord], account: String?) -> Int {
         #expect(summaries.count == 2)
         #expect(summaries.first?.contains("timed out 1, busy 0") == true)
         #expect(summaries.last?.contains("timed out 0, busy 1") == true)
+        // The stuck checks are named, so the busy count decomposes (design
+        // 2026-12-18).
+        #expect(summaries.last?.contains("stuck 1") == true)
         // A summary with a problem is a warning, so it stays in the view.
         #expect(summaries.allSatisfy { $0.contains(" WARN [sessionLogs] ") })
     }
@@ -485,16 +488,27 @@ final class HangSwitch: @unchecked Sendable {
 /// 2026-11-13 (spec 045 FR-001, FR-005, FR-013).
 @Suite struct ClassifierReviewFindingTests {
     /// FR-013: unreadable logs show in the summary line only when there
-    /// were any, so the usual line is unchanged.
+    /// were any, so the usual line is unchanged. The stuck checks behave
+    /// the same and precede the unreadable count, the line's last segment
+    /// (design 2026-12-18).
     @Test func unreadableLogsAreAppendedOnlyWhenPresent() throws {
         var stats = ClassifierIndexStats()
         stats.logsFound = 1
         let plain = try #require(SessionLogSource.classifierSummaryLine(stats, ClassifierAttributionResult()))
         #expect(!plain.contains("unreadable"))
+        #expect(!plain.contains("stuck"))
         stats.logsFound = 0
         stats.unreadable = 2
         let line = try #require(SessionLogSource.classifierSummaryLine(stats, ClassifierAttributionResult()))
         #expect(line.hasSuffix(", unreadable 2"))
+        stats.unreadable = 0
+        stats.busy = 1
+        stats.stuck = 1
+        let stuck = try #require(SessionLogSource.classifierSummaryLine(stats, ClassifierAttributionResult()))
+        #expect(stuck.hasSuffix(", stuck 1"))
+        stats.unreadable = 3
+        let both = try #require(SessionLogSource.classifierSummaryLine(stats, ClassifierAttributionResult()))
+        #expect(both.hasSuffix(", stuck 1, unreadable 3"))
     }
 
     /// FR-005: a row dated after the refresh does not count until a refresh

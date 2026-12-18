@@ -302,12 +302,21 @@ import Testing
         #expect(first.results["/b"] == .busy)
         #expect(first.deferredByLimit == ["/b"])
         #expect(first.canonical["/b"] == nil)
-        // Never-started directories sort first, so the deferral is checked
-        // before a new one.
-        let second = probe.check(directories: ["/b", "/c"], known: [:])
-        #expect(second.results["/b"] == .absent)
-        #expect(second.results["/c"] == .busy)
-        #expect(second.deferredByLimit == ["/c"])
+        // The deferral never started a check, so it sorts at 0 together
+        // with a never-started directory, and only the name tie-break
+        // orders the two: the new "/aa" outranks the deferred "/b", so
+        // there is no deferral priority against never-started directories
+        // (spec 045 FR-012's "goes first" holds against started ones
+        // only).
+        let second = probe.check(directories: ["/b", "/aa"], known: [:])
+        #expect(second.results["/aa"] == .absent)
+        #expect(second.results["/b"] == .busy)
+        #expect(second.deferredByLimit == ["/b"])
+        // Against a started directory the deferral does go first.
+        let third = probe.check(directories: ["/b", "/a"], known: [:])
+        #expect(third.results["/b"] == .absent)
+        #expect(third.results["/a"] == .busy)
+        #expect(third.deferredByLimit == ["/a"])
     }
 
     /// Waits until no check of `raw` is in flight, without starting one.
