@@ -1444,3 +1444,30 @@ Suggested next five: pick from the 3-star entries (explicit-group-management mov
 - **Summary**: The 2.x schema indexes `session_message` by session and creation time, not by `time_updated`, so the incremental queries may scan history as databases grow (v1 shares the pattern).
 
 > An `EXPLAIN QUERY PLAN` check on a large database would tell whether a bounded strategy or an upstream index request is worth a spec change.
+
+### parents-first-read-waves
+
+- **Source**: deep-review
+- **Date**: 2026-12-17
+- **Reference**: 048-subagent-profile-inheritance
+- **Summary**: On the first refresh that reads a subagent together with its parent, the subagent is read twice: its job is built before the parent's profile lands, so the reconcile pass re-reads it. Reading parents (and files whose parent is already indexed) in a first wave, then the remaining subagents, would drop the launch-refresh double read and the provisional rule-step attribution.
+
+> Roughly three quarters of a session's data volume is in its subagent files, so the launch refresh re-parses that share a second time. The reconcile pass would stay as the safety net for late-naming parents and config changes; only the cold-start path changes. Worth a brainstorm if the spec 039 bench shows the first scan above target.
+
+### retain-last-good-entry-on-failed-read
+
+- **Source**: deep-review
+- **Date**: 2026-12-17
+- **Reference**: 048-subagent-profile-inheritance
+- **Summary**: A transient read failure during a fresh (re)read drops a file's records for one refresh; they return when the next refresh sees the size mismatch. A policy that retains the last good entry on failure would close that gap for every fresh read, not only the reconcile re-read.
+
+> The index deliberately treats an unreadable file as empty (spec 039 research R3), so the change would add a read-failure signal to the whole read pipeline; needs its own spec.
+
+### shared-test-fixture-helpers
+
+- **Source**: deep-review
+- **Date**: 2026-12-17
+- **Reference**: 048-subagent-profile-inheritance
+- **Summary**: Three suites in LogIndexTests.swift now carry near-identical fixture helpers (record, write, append, scan, account, shape builders), each self-contained by convention. A shared extension would serve all of them when the fixture format changes.
+
+> The duplication is the file's established pattern; consolidating is a standalone refactor with no behavior change.

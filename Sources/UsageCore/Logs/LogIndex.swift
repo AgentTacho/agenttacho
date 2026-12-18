@@ -14,6 +14,12 @@ public struct FileIndexEntry: Equatable, Sendable {
     /// last read, carried to appended lines (spec 037 FR-001); nil when no
     /// shape line named one.
     public var profile: String? = nil
+    /// The parent's profile the file's records were attributed with, for a
+    /// file below a `subagents` folder whose own lines named no configured
+    /// directory; nil when the file is not below one, named a directory
+    /// itself, or no parent profile existed (spec 048 FR-002, FR-003).
+    /// `profile != nil` implies `inheritedProfile == nil`: own lines win.
+    public var inheritedProfile: String? = nil
     /// True once any shape line was seen, named, none or ambiguous (spec 037
     /// data-model "FileIndexEntry"); a newly configured directory may make
     /// a named line ambiguous.
@@ -43,6 +49,12 @@ public struct LogIndexStats: Equatable, Sendable {
     /// Files read in this refresh whose profile in effect at the end of the
     /// read is named, or nil (spec 037 FR-012).
     public var filesWithProfile = 0
+    /// Files read in this refresh whose profile came from their parent
+    /// session file (spec 048 FR-004); named, inherited and none are
+    /// disjoint buckets over the distinct files read, while `filesRead`
+    /// counts reads, so a file the reconcile pass reads again counts once
+    /// here and twice there.
+    public var filesWithInheritedProfile = 0
     public var filesWithoutProfile = 0
     /// Non-empty complete lines visited in this update, for the bench
     /// (spec 039 FR-002, research R8).
@@ -141,6 +153,11 @@ public final class LogIndex {
         /// retries of unchanged files, since its appended lines are new
         /// data (spec 038 FR-007).
         var grew: Bool = false
+        /// The parent session file's profile at job-build time, from
+        /// `entries[parentSessionPath(of: file)]?.profile`; nil for every
+        /// file not below a `subagents` folder (spec 048 FR-002,
+        /// data-model "ReadJob").
+        var inheritedProfile: String? = nil
 
         /// The processing order: retries of unchanged files, then of grown
         /// files, then everything else.
@@ -205,6 +222,9 @@ public final class LogIndex {
         // change are read again (spec 037 FR-001, plan "Re-read rules in
         // LogIndex"):
         // - a named profile that left the candidates or changed claimants;
+        // - an inherited profile whose directory changed claimants, so the
+        //   entry is re-read and takes the new claimant like a named one
+        //   (spec 048 FR-002, US2 scenario 3);
         // - a new spelling, when a shape line named none, which it may
         //   name now;
         // - a newly configured spelling (main directory or literal entry),
@@ -228,7 +248,11 @@ public final class LogIndex {
                 let claimChanged = entry.namedProfiles.contains {
                     profiles.claimKey(forDirectory: $0) != previous.claimKey(forDirectory: $0)
                 }
+                let inheritedClaimChanged = entry.inheritedProfile.map { inherited in
+                    profiles.claimKey(forDirectory: inherited) != previous.claimKey(forDirectory: inherited)
+                } ?? false
                 if claimChanged
+                    || inheritedClaimChanged
                     || (grew && entry.sawNoneShapeLine)
                     || (configuredGrew && entry.sawShapeLine)
                     || (shrank && entry.sawAmbiguousShapeLine)
@@ -289,10 +313,20 @@ public final class LogIndex {
             let flagged = existing?.reattribute == true
             let retry = flagged && file.size >= existingOffset
             let grew = existing?.size != file.size || existing?.modificationDate != file.modificationDate
-            let fresh = existing == nil || file.size < existingOffset || flagged
+            let inherited = SessionProfile.parentSessionPath(of: file.canonicalPath)
+                .flatMap { entries[$0]?.profile }
+            // The inherited profile moved since the last read (its parent
+            // entry vanished, was reset or was invalidated above): the whole
+            // file is read from the start, so no record keeps the old
+            // parent's account (spec 048 FR-002, FR-003). A file whose own
+            // lines named a directory is exempt (FR-003 last sentence), and
+            // the reconcile pass still follows the parent's profile at this
+            // refresh's end.
+            let inheritedChanged = existing?.profile == nil && existing?.inheritedProfile != inherited
+            let fresh = existing == nil || file.size < existingOffset || flagged || inheritedChanged
             jobs.append(ReadJob(file: file, offset: fresh ? 0 : existingOffset, fresh: fresh,
                                 startProfile: fresh ? nil : entries[file.canonicalPath]?.profile, retry: retry,
-                                grew: retry && grew))
+                                grew: retry && grew, inheritedProfile: inherited))
         }
 
         // Retries of unchanged files first, then of grown files, then new
@@ -318,8 +352,47 @@ public final class LogIndex {
                 _ = readAndMerge(batch, parser: parser, attributor: attributor, pricer: pricer, profiles: profiles, stats: &stats)
             }
         }
+        // A subagent entry whose stored inherited profile differs from its
+        // parent's profile in effect now is read again from the start, so
+        // no stale attribution survives the refresh whatever order the
+        // files were read in (spec 048 FR-003, research R3). The parent's
+        // profile first appearing in this refresh and a configured
+        // directory change that moved it are covered alike, and a missing
+        // parent yields the desired nil, the rule step. Files whose own
+        // lines named a directory never enter the comparison. A round that
+        // changed nothing ends the loop; one round always suffices in
+        // practice, since a re-read never touches a parent entry and stores
+        // exactly the desired value, so the bound only guards a future
+        // change to that invariant (data-model "Reconcile pass").
+        for _ in 0..<3 {
+            var reread: [ReadJob] = []
+            for file in files {
+                guard let entry = entries[file.canonicalPath], entry.profile == nil,
+                      let parent = SessionProfile.parentSessionPath(of: file.canonicalPath) else { continue }
+                let desired = entries[parent]?.profile
+                guard desired != entry.inheritedProfile else { continue }
+                entries[file.canonicalPath] = nil
+                reread.append(ReadJob(file: file, offset: 0, fresh: true, inheritedProfile: desired))
+            }
+            if reread.isEmpty { break }
+            readPaths.formUnion(reread.map(\.file.canonicalPath))
+            for batch in Self.batches(of: reread, maxBytes: batchBytes) {
+                _ = readAndMerge(batch, parser: parser, attributor: attributor, pricer: pricer, profiles: profiles, stats: &stats)
+            }
+        }
+        // The three profile buckets are disjoint: a file whose own lines
+        // named a directory counts as named, one whose profile came from
+        // its parent as inherited, and one with neither as none (spec 048
+        // FR-004).
         for path in readPaths {
-            if entries[path]?.profile != nil { stats.filesWithProfile += 1 } else { stats.filesWithoutProfile += 1 }
+            let entry = entries[path]
+            if entry?.profile != nil {
+                stats.filesWithProfile += 1
+            } else if entry?.inheritedProfile != nil {
+                stats.filesWithInheritedProfile += 1
+            } else {
+                stats.filesWithoutProfile += 1
+            }
         }
 
         // Prune and count.
@@ -445,6 +518,11 @@ public final class LogIndex {
             entry.modificationDate = file.modificationDate
             entry.configDirectory = file.configDirectory
             entry.profile = result.profile
+            // What the file's records were attributed with: the own
+            // profile when its lines named one, else the inherited value;
+            // a file that named a directory itself stores nil (own lines
+            // win, spec 048 FR-002, FR-003).
+            entry.inheritedProfile = entry.profile == nil ? job.inheritedProfile : nil
             entry.sawShapeLine = entry.sawShapeLine || result.sawShapeLine
             entry.namedProfiles.formUnion(result.namedProfiles)
             entry.sawNoneShapeLine = entry.sawNoneShapeLine || result.sawNoneShapeLine
@@ -524,6 +602,15 @@ public final class LogIndex {
         if job.startProfile == nil, let first {
             result.parsed = result.parsed.map { ($0.record, $0.rawLine, $0.profile ?? first) }
             result.namedLate = !job.fresh
+        }
+        // The effective profile of a record: the own-line profile in
+        // effect, else the parent's profile for a file below a `subagents`
+        // folder (spec 048 FR-002). The backfill above has already let an
+        // own directory win retroactively, so the inherited value only
+        // fills records with no own one; `namedLate` keeps its own-line
+        // meaning and never fires for a file that only inherits.
+        if let inherited = job.inheritedProfile {
+            result.parsed = result.parsed.map { ($0.record, $0.rawLine, $0.profile ?? inherited) }
         }
         result.profile = current
         return result

@@ -138,6 +138,19 @@ public enum SessionProfile {
     private static let shapeMarkers = [Data(#""type":"api-request-shape""#.utf8), Data(#""type": "api-request-shape""#.utf8)]
     private static let projectsSegment = Data("/projects/".utf8)
 
+    /// The parent session file of a Claude Code subagent session file: the
+    /// `<session-id>.jsonl` beside the session folder that holds the
+    /// outermost `subagents` folder on the path, nil for every file not
+    /// below one (spec 048 FR-001). A pure string rule: everything before
+    /// the first `/subagents/` is the session folder path and the parent
+    /// appends `.jsonl`; no filesystem access and no content read, so a
+    /// missing parent (a deleted file, a `subagents` folder without a
+    /// session folder) simply never appears in the index.
+    public static func parentSessionPath(of path: String) -> String? {
+        guard let range = path.range(of: "/subagents/") else { return nil }
+        return String(path[..<range.lowerBound]) + ".jsonl"
+    }
+
     /// Recognizes a shape line by a byte search, then, at every
     /// `/projects/` in the line, checks whether a candidate's spelling ends
     /// right before it at a path boundary (FR-001, FR-004). One pass over

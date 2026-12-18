@@ -888,10 +888,11 @@ extension LogIndexTests {
         stats.filesRead = 1479
         stats.bytesRead = 2_191_659_065
         stats.recordsInWindow = 56091
-        stats.filesWithProfile = 1400
+        stats.filesWithProfile = 1300
+        stats.filesWithInheritedProfile = 100
         stats.filesWithoutProfile = 79
         #expect(SessionLogSource.statsLine(stats, directories: 3, elapsed: 5.282)
-            == "directories read 3, files seen 10366, re-read 1479 (2191659065 bytes), records since collection start 56091, profile named 1400, none 79, 5.282 s")
+            == "directories read 3, files seen 10366, re-read 1479 (2191659065 bytes), records since collection start 56091, profile named 1300, inherited 100, none 79, 5.282 s")
     }
 
     /// The refresh line states the process's CPU seconds of the refresh
@@ -903,9 +904,10 @@ extension LogIndexTests {
         stats.bytesRead = 3_513_654_740
         stats.recordsInWindow = 85796
         stats.filesWithProfile = 210
-        stats.filesWithoutProfile = 2100
+        stats.filesWithInheritedProfile = 100
+        stats.filesWithoutProfile = 2000
         let line = SessionLogSource.statsLine(stats, directories: 3, elapsed: 9.22, cpu: 38.04)
-        #expect(line == "directories read 3, files seen 11197, re-read 2310 (3513654740 bytes), records since collection start 85796, profile named 210, none 2100, 9.220 s, cpu 38.0 s")
+        #expect(line == "directories read 3, files seen 11197, re-read 2310 (3513654740 bytes), records since collection start 85796, profile named 210, inherited 100, none 2000, 9.220 s, cpu 38.0 s")
         #expect(line.hasSuffix(", 9.220 s, cpu 38.0 s"))
     }
 }
@@ -1838,7 +1840,7 @@ extension LogIndexProfileTests {
         #expect(records.first { $0.messageId == "msg_x1" }?.accountId == "vertex")
         #expect(records.first { $0.messageId == "msg_m1" }?.accountId == "max")
         let log = try String(contentsOf: logURL, encoding: .utf8)
-        #expect(log.contains("profile named 2, none 1"))
+        #expect(log.contains("profile named 2, inherited 0, none 1"))
         #expect(!log.contains(Self.marker))
     }
 }
@@ -1996,7 +1998,7 @@ extension LogIndexProfileTests {
         #expect(records.first { $0.messageId == "msg_l1" }?.accountId == "lab")
         _ = try await source.collect(context: context)
         let log = try String(contentsOf: logURL, encoding: .utf8)
-        #expect(log.contains("profile named 3, none 0"))
+        #expect(log.contains("profile named 3, inherited 0, none 0"))
         #expect(log.contains("re-read 0 (0 bytes)"))
         #expect(!log.contains(Self.marker))
     }
@@ -2103,5 +2105,521 @@ extension LogIndexProfileTests {
         }
         #expect(named.count == 4)
         #expect(named.allSatisfy { $0.accountId == "lab" })
+    }
+}
+
+// MARK: - Spec 048: subagent profile inheritance
+
+/// spec 048 FR-001, FR-002, US1: a subagent session file whose own shape
+/// lines name no configured directory takes the profile of its parent
+/// session file, so its records count for the account that ran the
+/// session instead of falling through to the rule step.
+@Suite struct LogIndexSubagentProfileTests {
+    let window = DateInterval(start: isoDate("2026-10-12T00:00:00Z"), end: isoDate("2026-10-19T00:00:00Z"))
+    let parser = SessionRecordParser()
+    let pricer = try! PriceTable.builtIn()
+    static let paths = Paths(home: URL(fileURLWithPath: "/Users/tester"))
+    static let work = "/Users/tester/agent-profiles/work/claude"
+    static let lab = "/Users/tester/agent-profiles/lab/claude"
+    static let session = "11111111-1111-1111-1111-111111111111"
+    static let marker = "SECRET-PROMPT-MARKER-4711"
+
+    /// The work directory belongs to a Claude subscription; the
+    /// Vertex-kind account sits on another directory (US1). With
+    /// `vertexDirectory` nil it sits on `~/.claude` (US1 scenario 2).
+    static func configuration(vertexDirectory: String? = "~/agent-profiles/lab/claude") -> Configuration {
+        Configuration(accounts: [
+            Account(id: "acc-work", displayName: "Work",
+                    kind: .subscription(SubscriptionSettings(credentialDirectory: "~/agent-profiles/work/claude"))),
+            Account(id: "acc-vertex", displayName: "Vertex",
+                    kind: .tokenBased(TokenBasedSettings(membership: .group(id: "grp", shownInBar: false), sessionKind: .claudeCodeVertex,
+                                                         sessionDirectory: vertexDirectory))),
+        ], groups: [BudgetGroup(id: "grp", name: "Vertex", budgetUSD: 60)])
+    }
+
+    static func candidates(vertexDirectory: String? = "~/agent-profiles/lab/claude",
+                           extra: [SessionProfile.Entry] = []) -> SessionProfile.Candidates {
+        SessionProfile.Candidates(entries: [
+            .init(accountId: "acc-work", path: "~/agent-profiles/work/claude", rank: .main),
+        ] + (vertexDirectory.map { [SessionProfile.Entry(accountId: "acc-vertex", path: $0, rank: .main)] } ?? []) + extra,
+            paths: paths)
+    }
+
+    var attributor: Attributor { Attributor(configuration: Self.configuration(), paths: Self.paths) }
+
+    /// A shape line naming `dir`; with nil, a subagent's shape line whose
+    /// system prompt has no auto-memory section and names nothing.
+    static func shape(_ dir: String?) -> String {
+        let memory = dir.map { "You have a persistent file-based memory at `\($0)/projects/-Users-tester-proj/memory/`." }
+            ?? "You are a subagent with no memory of your own."
+        return #"{"type":"api-request-shape","sessionId":"s","shape":{"system":[{"type":"text","text":"\#(memory) \#(marker)"}]}}"#
+    }
+
+    /// A shape line naming every directory in `dirs` (spec 048 edge case:
+    /// two configured directories make it ambiguous).
+    static func shapeNaming(_ dirs: [String]) -> String {
+        let memory = dirs.map { "memory at `\($0)/projects/-Users-tester-proj/memory/`." }.joined(separator: " ")
+        return #"{"type":"api-request-shape","sessionId":"s","shape":{"system":[{"type":"text","text":"\#(memory) \#(marker)"}]}}"#
+    }
+
+    static func record(_ id: String, requestId: String? = nil, model: String = "claude-opus-4-6") -> String {
+        let request = requestId.map { #""requestId":"\#($0)","# } ?? ""
+        return #"{"type":"assistant","timestamp":"2026-10-13T10:00:00Z",\#(request)"uuid":"\#(id)","sessionId":"s","message":{"id":"msg_\#(id)","model":"\#(model)","role":"assistant","content":[],"usage":{"input_tokens":100,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":10}}}"#
+    }
+
+    static func write(_ lines: [String], to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: url)
+    }
+
+    static func append(_ lines: [String], to url: URL) throws {
+        try FileHandle(forWritingTo: url).withAppend(Data((lines.joined(separator: "\n") + "\n").utf8))
+    }
+
+    func scan(_ root: URL) -> [ScannedFile] {
+        LogDirectoryScanner().scan(directories: [root.path]).files
+    }
+
+    func account(_ index: LogIndex, _ id: String) -> String?? {
+        index.records.first { $0.messageId == "msg_\(id)" }.map(\.accountId)
+    }
+
+    /// US1 scenario 1, FR-002: a subagent file whose own shape lines name
+    /// no configured directory takes the profile of its indexed parent, so
+    /// its `req_vrtx_` records count for the account owning the parent's
+    /// directory and the Vertex-kind account on another directory counts
+    /// none of them.
+    @Test func subagentInheritsTheParentsProfile() throws {
+        let root = try makeTempDirectory("subagent-inherit")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let proj = root.appendingPathComponent("projects/-Users-tester-proj")
+        let parent = proj.appendingPathComponent("\(Self.session).jsonl")
+        let agent = proj.appendingPathComponent("\(Self.session)/subagents/agent-1.jsonl")
+        try Self.write([Self.shape(Self.work), Self.record("p1", requestId: "req_vrtx_p1")], to: parent)
+        let index = LogIndex()
+        _ = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                         profiles: Self.candidates())
+        // The subagent appears once its parent is indexed; its shape lines
+        // name a directory no account configured.
+        try Self.write([Self.shape("/sandbox/.claude"), Self.record("a1", requestId: "req_vrtx_a1"),
+                        Self.record("a2", requestId: "req_011a2")], to: agent)
+        _ = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                         profiles: Self.candidates())
+        // a1 is the discriminating record: without inheritance the Vertex
+        // kind claims its `req_vrtx_` id; a2 could also reach the work
+        // account through the rule step.
+        #expect(account(index, "p1") == "acc-work")
+        #expect(account(index, "a1") == "acc-work")
+        #expect(account(index, "a2") == "acc-work")
+        #expect(index.records.allSatisfy { $0.accountId == "acc-work" })
+        let entry = try #require(index.entries[agent.resolvingSymlinksInPath().path])
+        #expect(entry.profile == nil)
+        #expect(entry.inheritedProfile == Self.work)
+        // FR-005: nothing of the subagent's shape line but the directory
+        // reaches an entry, a record or the stats.
+        #expect(!String(reflecting: index.entries).contains(Self.marker))
+        #expect(!String(reflecting: index.records).contains(Self.marker))
+        #expect(!String(reflecting: index.entries).contains("You are a subagent"))
+    }
+
+    /// FR-002: a subagent file with no shape lines at all inherits its
+    /// parent's profile too; both no-profile forms behave alike.
+    @Test func subagentWithoutShapeLinesInheritsToo() throws {
+        let root = try makeTempDirectory("subagent-noshape")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let proj = root.appendingPathComponent("projects/-Users-tester-proj")
+        let parent = proj.appendingPathComponent("\(Self.session).jsonl")
+        let agent = proj.appendingPathComponent("\(Self.session)/subagents/agent-1.jsonl")
+        try Self.write([Self.shape(Self.work), Self.record("p1", requestId: "req_vrtx_p1")], to: parent)
+        let index = LogIndex()
+        _ = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                         profiles: Self.candidates())
+        try Self.write([Self.record("a1", requestId: "req_vrtx_a1")], to: agent)
+        _ = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                         profiles: Self.candidates())
+        #expect(account(index, "p1") == "acc-work")
+        #expect(account(index, "a1") == "acc-work")
+        #expect(index.records.allSatisfy { $0.accountId == "acc-work" })
+        let entry = try #require(index.entries[agent.resolvingSymlinksInPath().path])
+        #expect(entry.profile == nil)
+        #expect(entry.inheritedProfile == Self.work)
+    }
+
+    /// US1 scenario 2: a Vertex-kind account on `~/.claude` counts none of
+    /// the records either, because the inherited profile decides before
+    /// any match rule (spec 037 FR-003 step 1).
+    @Test func vertexAccountOnTheDefaultDirectoryCountsNothing() throws {
+        let root = try makeTempDirectory("subagent-default-vertex")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let proj = root.appendingPathComponent("projects/-Users-tester-proj")
+        let parent = proj.appendingPathComponent("\(Self.session).jsonl")
+        let agent = proj.appendingPathComponent("\(Self.session)/subagents/agent-1.jsonl")
+        try Self.write([Self.shape(Self.work), Self.record("p1", requestId: "req_vrtx_p1")], to: parent)
+        let index = LogIndex()
+        let attributor = Attributor(configuration: Self.configuration(vertexDirectory: nil), paths: Self.paths)
+        _ = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                         profiles: Self.candidates(vertexDirectory: nil))
+        try Self.write([Self.shape(nil), Self.record("a1", requestId: "req_vrtx_a1")], to: agent)
+        _ = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                         profiles: Self.candidates(vertexDirectory: nil))
+        #expect(account(index, "p1") == "acc-work")
+        #expect(account(index, "a1") == "acc-work")
+        #expect(index.records.allSatisfy { $0.accountId == "acc-work" })
+    }
+
+    /// US1 scenario 3, amended spec 037 scenario 6: a subagent whose own
+    /// lines name the lab directory keeps it over the parent's work
+    /// directory; own lines always win (FR-002).
+    @Test func subagentsOwnShapeLinesWinOverTheParent() throws {
+        let root = try makeTempDirectory("subagent-own-wins")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let proj = root.appendingPathComponent("projects/-Users-tester-proj")
+        let parent = proj.appendingPathComponent("\(Self.session).jsonl")
+        let agent = proj.appendingPathComponent("\(Self.session)/subagents/agent-1.jsonl")
+        try Self.write([Self.shape(Self.work), Self.record("p1", requestId: "req_vrtx_p1")], to: parent)
+        let index = LogIndex()
+        _ = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                         profiles: Self.candidates())
+        // The subagent's own line names the lab directory, which the
+        // Vertex-kind account owns; a direct `req_011` record can only
+        // reach it through the profile step.
+        try Self.write([Self.shape(Self.lab), Self.record("a1", requestId: "req_011a1")], to: agent)
+        _ = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                         profiles: Self.candidates())
+        #expect(account(index, "p1") == "acc-work")
+        #expect(account(index, "a1") == "acc-vertex")
+        let entry = try #require(index.entries[agent.resolvingSymlinksInPath().path])
+        #expect(entry.profile == Self.lab)
+        #expect(entry.inheritedProfile == nil)
+    }
+
+    /// Edge case: a subagent whose single shape line names two configured
+    /// directories still inherits, because an ambiguous line is skipped as
+    /// if it were not a shape line (FR-002, spec 037 FR-001).
+    @Test func ambiguousSubagentShapeLineStillInherits() throws {
+        let root = try makeTempDirectory("subagent-ambiguous")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let proj = root.appendingPathComponent("projects/-Users-tester-proj")
+        let parent = proj.appendingPathComponent("\(Self.session).jsonl")
+        let agent = proj.appendingPathComponent("\(Self.session)/subagents/agent-1.jsonl")
+        try Self.write([Self.shape(Self.work), Self.record("p1", requestId: "req_vrtx_p1")], to: parent)
+        let index = LogIndex()
+        _ = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                         profiles: Self.candidates())
+        try Self.write([Self.shapeNaming([Self.work, Self.lab]), Self.record("a1", requestId: "req_vrtx_a1")], to: agent)
+        _ = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                         profiles: Self.candidates())
+        #expect(account(index, "a1") == "acc-work")
+        let entry = try #require(index.entries[agent.resolvingSymlinksInPath().path])
+        #expect(entry.profile == nil)
+        #expect(entry.inheritedProfile == Self.work)
+    }
+
+    /// US2 scenario 1: a subagent read in the same refresh as its parent
+    /// is corrected within that refresh, whatever order the files were
+    /// read in; the jobs are built before the parent's read lands in the
+    /// index, so the reconcile pass reads the subagent again (FR-003).
+    @Test func subagentReadWithItsParentIsCorrectedInTheSameRefresh() throws {
+        let root = try makeTempDirectory("subagent-same-refresh")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let proj = root.appendingPathComponent("projects/-Users-tester-proj")
+        let parent = proj.appendingPathComponent("\(Self.session).jsonl")
+        let agent = proj.appendingPathComponent("\(Self.session)/subagents/agent-1.jsonl")
+        try Self.write([Self.shape(Self.work), Self.record("p1", requestId: "req_vrtx_p1")], to: parent)
+        try Self.write([Self.record("a1", requestId: "req_vrtx_a1")], to: agent)
+        let index = LogIndex()
+        let stats = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                                 profiles: Self.candidates())
+        #expect(account(index, "p1") == "acc-work")
+        #expect(account(index, "a1") == "acc-work")
+        // The parent, the subagent, then the subagent again through the
+        // reconcile pass.
+        #expect(stats.filesRead == 3)
+        // A second refresh with an unchanged parent and an unchanged
+        // subagent reads nothing again, the subagent included
+        // (Performance Goals, SC-002).
+        let again = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                                 profiles: Self.candidates())
+        #expect(again.filesRead == 0)
+        #expect(account(index, "a1") == "acc-work")
+    }
+
+    /// US2 scenario 2: a parent that names its first configured directory
+    /// only in lines appended after the subagent's last read corrects the
+    /// subagent in that same refresh (FR-003).
+    @Test func lateParentProfileCorrectsSubagentsInTheSameRefresh() throws {
+        let root = try makeTempDirectory("subagent-late-parent")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let proj = root.appendingPathComponent("projects/-Users-tester-proj")
+        let parent = proj.appendingPathComponent("\(Self.session).jsonl")
+        let agent = proj.appendingPathComponent("\(Self.session)/subagents/agent-1.jsonl")
+        try Self.write([Self.record("p1", requestId: "req_vrtx_p1")], to: parent)
+        try Self.write([Self.record("a1", requestId: "req_vrtx_a1")], to: agent)
+        let index = LogIndex()
+        _ = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                         profiles: Self.candidates())
+        // Before: no profile anywhere, so the rule step decides.
+        #expect(account(index, "p1") == "acc-vertex")
+        #expect(account(index, "a1") == "acc-vertex")
+        try Self.append([Self.shape(Self.work), Self.record("p2", requestId: "req_vrtx_p2")], to: parent)
+        let stats = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                                 profiles: Self.candidates())
+        // The appended read that names the profile late hands straight over
+        // to the full late re-read, so the parent counts once; the
+        // subagent counts once through the reconcile pass.
+        #expect(stats.filesRead == 2)
+        #expect(account(index, "p1") == "acc-work")
+        #expect(account(index, "p2") == "acc-work")
+        #expect(account(index, "a1") == "acc-work")
+    }
+
+    /// US2 scenario 3: a configured-directory change that moves the
+    /// parent's profile re-reads the subagent in the next refresh,
+    /// extending spec 037 FR-001's re-determination rule to inherited
+    /// profiles.
+    @Test func configChangeMovingTheParentsProfileMovesTheSubagent() throws {
+        let root = try makeTempDirectory("subagent-config-move")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let proj = root.appendingPathComponent("projects/-Users-tester-proj")
+        let parent = proj.appendingPathComponent("\(Self.session).jsonl")
+        let agent = proj.appendingPathComponent("\(Self.session)/subagents/agent-1.jsonl")
+        let box = "/Users/tester/agent-sessions/openshell/alpha/claude"
+        try Self.write([Self.shape(box), Self.record("p1", requestId: "req_vrtx_p1")], to: parent)
+        try Self.write([Self.record("a1", requestId: "req_vrtx_a1")], to: agent)
+        let index = LogIndex()
+        _ = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                         profiles: Self.candidates())
+        // Before: the parent names a directory no account configured, so
+        // the rule step collects everything for the Vertex kind.
+        #expect(account(index, "p1") == "acc-vertex")
+        #expect(account(index, "a1") == "acc-vertex")
+        // The box directory becomes the work account's additional session
+        // directory: the parent's profile moves to it. The additional
+        // directories stay out of the attribution fingerprint, so the
+        // index is not reset.
+        let boxWork = Attributor(configuration: Self.configuration(), paths: Self.paths,
+                                 profileAdditionalDirectories: ["acc-work": [box]])
+        let stats = index.update(files: scan(root), window: window, parser: parser, attributor: boxWork, pricer: pricer,
+                                 profiles: Self.candidates(extra: [.init(accountId: "acc-work", path: box, rank: .additional)]))
+        // The parent through the candidate rules, the subagent through the
+        // reconcile pass.
+        #expect(stats.filesRead == 2)
+        #expect(account(index, "p1") == "acc-work")
+        #expect(account(index, "a1") == "acc-work")
+    }
+
+    /// FR-003 last sentence: a subagent file that named a directory itself
+    /// keeps that profile and is never re-read over a difference with its
+    /// parent, asserted through the refresh's read count.
+    @Test func ownNamedSubagentIsNotRereadOverAParentDifference() throws {
+        let root = try makeTempDirectory("subagent-own-noread")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let proj = root.appendingPathComponent("projects/-Users-tester-proj")
+        let parent = proj.appendingPathComponent("\(Self.session).jsonl")
+        let agent = proj.appendingPathComponent("\(Self.session)/subagents/agent-1.jsonl")
+        try Self.write([Self.shape(Self.work), Self.record("p1", requestId: "req_vrtx_p1")], to: parent)
+        try Self.write([Self.shape(Self.lab), Self.record("a1", requestId: "req_011a1")], to: agent)
+        let index = LogIndex()
+        _ = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                         profiles: Self.candidates())
+        #expect(account(index, "a1") == "acc-vertex")
+        // The parent's profile changes to lab; the subagent keeps its own.
+        try Self.append([Self.shape(Self.lab), Self.record("p2", requestId: "req_vrtx_p2")], to: parent)
+        let stats = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                                 profiles: Self.candidates())
+        // Only the parent is read; a re-read of the subagent would show 2.
+        #expect(stats.filesRead == 1)
+        #expect(account(index, "a1") == "acc-vertex")
+        let entry = try #require(index.entries[agent.resolvingSymlinksInPath().path])
+        #expect(entry.profile == Self.lab)
+        #expect(entry.inheritedProfile == nil)
+    }
+
+    /// US3 scenario 1: a `subagents` folder without a parent file beside it
+    /// keeps today's behavior; the rule step decides, no error occurs, and
+    /// records no rule matches stay Unassigned. The absence of the parent
+    /// entry, not its presence, drives the outcome.
+    @Test func subagentsFolderWithoutAParentFileFollowsTheRuleStep() throws {
+        let root = try makeTempDirectory("subagent-orphan")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let agent = root.appendingPathComponent("projects/-Users-tester-proj/\(Self.session)/subagents/agent-1.jsonl")
+        try Self.write([Self.shape(nil), Self.record("a1", requestId: "req_vrtx_a1"),
+                        Self.record("a2", model: "intranet/glm-5")], to: agent)
+        let index = LogIndex()
+        let stats = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                                 profiles: Self.candidates())
+        #expect(stats.filesRead == 1)
+        #expect(account(index, "a1") == "acc-vertex")
+        #expect(account(index, "a2") == .some(nil))
+        let entry = try #require(index.entries[agent.resolvingSymlinksInPath().path])
+        #expect(entry.profile == nil)
+        #expect(entry.inheritedProfile == nil)
+        // An unchanged refresh still reads nothing again.
+        let again = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                                 profiles: Self.candidates())
+        #expect(again.filesRead == 0)
+    }
+
+    /// US3 scenario 2: a parent whose shape lines name no configured
+    /// directory leaves the subagent with today's rule-step behavior; the
+    /// parent entry exists but has no profile to hand over.
+    @Test func parentWithoutAProfileLeavesTheRuleStep() throws {
+        let root = try makeTempDirectory("subagent-no-parent-profile")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let proj = root.appendingPathComponent("projects/-Users-tester-proj")
+        let parent = proj.appendingPathComponent("\(Self.session).jsonl")
+        let agent = proj.appendingPathComponent("\(Self.session)/subagents/agent-1.jsonl")
+        try Self.write([Self.shape("/sandbox/.claude"), Self.record("p1", requestId: "req_vrtx_p1")], to: parent)
+        try Self.write([Self.record("a1", requestId: "req_vrtx_a1"), Self.record("a2", model: "intranet/glm-5")], to: agent)
+        let index = LogIndex()
+        let stats = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                                 profiles: Self.candidates())
+        // Both files are read once; the reconcile pass finds the desired
+        // nil stored and reads nothing again.
+        #expect(stats.filesRead == 2)
+        #expect(account(index, "p1") == "acc-vertex")
+        #expect(account(index, "a1") == "acc-vertex")
+        #expect(account(index, "a2") == .some(nil))
+        let entry = try #require(index.entries[agent.resolvingSymlinksInPath().path])
+        #expect(entry.profile == nil)
+        #expect(entry.inheritedProfile == nil)
+    }
+
+    /// FR-004, SC-004: the profile counts of the refresh are three disjoint
+    /// buckets over the files read: named, inherited and none.
+    @Test func statsLineCountsTheThreeProfileBuckets() throws {
+        let root = try makeTempDirectory("subagent-buckets")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let proj = root.appendingPathComponent("projects/-Users-tester-proj")
+        let parent = proj.appendingPathComponent("\(Self.session).jsonl")
+        let agent = proj.appendingPathComponent("\(Self.session)/subagents/agent-1.jsonl")
+        let plain = proj.appendingPathComponent("22222222-2222-2222-2222-222222222222.jsonl")
+        try Self.write([Self.shape(Self.work), Self.record("p1", requestId: "req_vrtx_p1")], to: parent)
+        try Self.write([Self.record("a1", requestId: "req_vrtx_a1")], to: agent)
+        // A main session file without shape lines keeps the none bucket.
+        try Self.write([Self.record("b1", requestId: "req_vrtx_b1")], to: plain)
+        let index = LogIndex()
+        let stats = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                                 profiles: Self.candidates())
+        #expect(stats.filesWithProfile == 1)
+        #expect(stats.filesWithInheritedProfile == 1)
+        #expect(stats.filesWithoutProfile == 1)
+        #expect(SessionLogSource.statsLine(stats, directories: 1, elapsed: 1.0).contains("profile named 1, inherited 1, none 1"))
+    }
+
+    /// US2 scenario 3, FR-002: a directory that moves between accounts moves
+    /// the subagent's records with it, like the parent's own, because the
+    /// inherited profile enters attribution exactly as a named one.
+    @Test func claimantChangeMovesTheInheritedProfileWithIt() throws {
+        let root = try makeTempDirectory("subagent-claim-move")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let proj = root.appendingPathComponent("projects/-Users-tester-proj")
+        let parent = proj.appendingPathComponent("\(Self.session).jsonl")
+        let agent = proj.appendingPathComponent("\(Self.session)/subagents/agent-1.jsonl")
+        let box = "/Users/tester/agent-sessions/openshell/alpha/claude"
+        try Self.write([Self.shape(box), Self.record("p1", requestId: "req_vrtx_p1")], to: parent)
+        try Self.write([Self.record("a1", requestId: "req_vrtx_a1")], to: agent)
+        let index = LogIndex()
+        let boxWork = Attributor(configuration: Self.configuration(), paths: Self.paths,
+                                 profileAdditionalDirectories: ["acc-work": [box]])
+        _ = index.update(files: scan(root), window: window, parser: parser, attributor: boxWork, pricer: pricer,
+                         profiles: Self.candidates(extra: [.init(accountId: "acc-work", path: box, rank: .additional)]))
+        #expect(account(index, "p1") == "acc-work")
+        #expect(account(index, "a1") == "acc-work")
+        // The box directory moves to the other account: same spelling, so
+        // only the claim key changed, and the additional directories stay
+        // out of the attribution fingerprint.
+        let boxVertex = Attributor(configuration: Self.configuration(), paths: Self.paths,
+                                   profileAdditionalDirectories: ["acc-vertex": [box]])
+        let stats = index.update(files: scan(root), window: window, parser: parser, attributor: boxVertex, pricer: pricer,
+                                 profiles: Self.candidates(extra: [.init(accountId: "acc-vertex", path: box, rank: .additional)]))
+        // Both files were invalidated, then the reconcile pass follows the
+        // parent's profile to the subagent.
+        #expect(stats.filesRead == 3)
+        #expect(account(index, "p1") == "acc-vertex")
+        #expect(account(index, "a1") == "acc-vertex")
+    }
+
+    /// US3, FR-003, quickstart manual step 4: a parent that disappears
+    /// between refreshes takes an unchanged subagent back to the rule step;
+    /// the reconcile pass finds the stored profile without its parent.
+    @Test func vanishedParentTakesTheSubagentBackToTheRuleStep() throws {
+        let root = try makeTempDirectory("subagent-parent-gone")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let proj = root.appendingPathComponent("projects/-Users-tester-proj")
+        let parent = proj.appendingPathComponent("\(Self.session).jsonl")
+        let agent = proj.appendingPathComponent("\(Self.session)/subagents/agent-1.jsonl")
+        try Self.write([Self.shape(Self.work), Self.record("p1", requestId: "req_vrtx_p1")], to: parent)
+        try Self.write([Self.record("a1", requestId: "req_vrtx_a1")], to: agent)
+        let index = LogIndex()
+        _ = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                         profiles: Self.candidates())
+        #expect(account(index, "a1") == "acc-work")
+        try FileManager.default.removeItem(at: parent)
+        let stats = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                                 profiles: Self.candidates())
+        // Only the reconcile pass reads the subagent again.
+        #expect(stats.filesRead == 1)
+        #expect(account(index, "a1") == "acc-vertex")
+        #expect(stats.filesWithInheritedProfile == 0)
+        #expect(stats.filesWithoutProfile == 1)
+        let entry = try #require(index.entries[agent.resolvingSymlinksInPath().path])
+        #expect(entry.inheritedProfile == nil)
+    }
+
+    /// FR-003: a subagent that grows in the refresh its parent disappears is
+    /// read from the start, so no record keeps the vanished parent's
+    /// account; a stale inherited profile at job time never mixes with the
+    /// appended records.
+    @Test func grownSubagentLosesTheVanishedParentsAttribution() throws {
+        let root = try makeTempDirectory("subagent-parent-gone-grown")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let proj = root.appendingPathComponent("projects/-Users-tester-proj")
+        let parent = proj.appendingPathComponent("\(Self.session).jsonl")
+        let agent = proj.appendingPathComponent("\(Self.session)/subagents/agent-1.jsonl")
+        try Self.write([Self.shape(Self.work), Self.record("p1", requestId: "req_vrtx_p1")], to: parent)
+        try Self.write([Self.record("a1", requestId: "req_vrtx_a1")], to: agent)
+        let index = LogIndex()
+        _ = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                         profiles: Self.candidates())
+        #expect(account(index, "a1") == "acc-work")
+        try FileManager.default.removeItem(at: parent)
+        try Self.append([Self.record("a2", requestId: "req_vrtx_a2")], to: agent)
+        let stats = index.update(files: scan(root), window: window, parser: parser, attributor: attributor, pricer: pricer,
+                                 profiles: Self.candidates())
+        // The whole file is read once, from the start.
+        #expect(stats.filesRead == 1)
+        #expect(account(index, "a1") == "acc-vertex")
+        #expect(account(index, "a2") == "acc-vertex")
+        let entry = try #require(index.entries[agent.resolvingSymlinksInPath().path])
+        #expect(entry.inheritedProfile == nil)
+    }
+
+    /// Edge case: the same physical tree reached through two configured
+    /// directories keeps one entry per canonical path, so the parent lookup
+    /// is stable whichever directory the scan reached first.
+    @Test func sharedProjectsTreeKeepsTheParentLookupStable() throws {
+        let root = try makeTempDirectory("subagent-shared-tree")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let treeA = root.appendingPathComponent("profile-a")
+        let treeB = root.appendingPathComponent("profile-b")
+        let proj = treeA.appendingPathComponent("projects/-Users-tester-proj")
+        try Self.write([Self.shape(Self.work), Self.record("p1", requestId: "req_vrtx_p1")],
+                       to: proj.appendingPathComponent("\(Self.session).jsonl"))
+        try Self.write([Self.record("a1", requestId: "req_vrtx_a1")],
+                       to: proj.appendingPathComponent("\(Self.session)/subagents/agent-1.jsonl"))
+        try FileManager.default.createDirectory(at: treeB, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: treeB.appendingPathComponent("projects"),
+                                                   withDestinationURL: treeA.appendingPathComponent("projects"))
+        for order in [[treeA.path, treeB.path], [treeB.path, treeA.path]] {
+            let index = LogIndex()
+            let stats = index.update(files: LogDirectoryScanner().scan(directories: order).files, window: window,
+                                    parser: parser, attributor: attributor, pricer: pricer, profiles: Self.candidates())
+            #expect(index.entries.count == 2)
+            #expect(index.records.count == 2)
+            #expect(account(index, "p1") == "acc-work")
+            #expect(account(index, "a1") == "acc-work")
+            #expect(stats.filesWithInheritedProfile == 1)
+        }
     }
 }

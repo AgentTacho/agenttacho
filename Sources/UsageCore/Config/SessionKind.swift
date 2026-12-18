@@ -12,7 +12,12 @@ public enum SessionKind: String, CaseIterable, Equatable, Hashable, Sendable {
     /// Claude Code: the request id starts with `req_vrtx_`.
     case claudeCodeVertex
     /// Claude Code: the record has no request id starting with `req_`, such
-    /// as the records of a company gateway (research R9).
+    /// as the records of a company gateway (research R9, whose premise that
+    /// a gateway carries no Anthropic request id is corrected by spec 048:
+    /// a company gateway can forward Vertex request ids, so a `req_vrtx_`
+    /// record of a gateway session matches the Vertex kind here; the
+    /// profile step is what separates such a session's records, spec 048
+    /// Background, no behavior change, FR-006).
     case claudeCodeOtherProvider
     /// Codex: the session signed in with an API key.
     case codexAPIKey

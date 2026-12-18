@@ -185,4 +185,36 @@ import Testing
         #expect(!String(reflecting: detection).contains(Self.marker))
         #expect(!String(reflecting: Self.three).contains(Self.marker))
     }
+
+    /// spec 048 FR-001: a file not below a `subagents` folder has no
+    /// parent; the derivation reads the path alone, never the content.
+    @Test func mainSessionFileHasNoParent() {
+        #expect(SessionProfile.parentSessionPath(of: "/Users/tester/.claude/projects/proj-alpha/11111111-1111-1111-1111-111111111111.jsonl") == nil)
+        // `subagents` without the segment's slashes is not the folder.
+        #expect(SessionProfile.parentSessionPath(of: "/Users/tester/.claude/projects/proj-alpha/subagents-notes.jsonl") == nil)
+        #expect(SessionProfile.parentSessionPath(of: "/Users/tester/.claude/projects/proj-alpha/mysubagents/a.jsonl") == nil)
+        #expect(SessionProfile.parentSessionPath(of: "/Users/tester/.claude/projects/proj-alpha/subagents") == nil)
+        #expect(SessionProfile.parentSessionPath(of: "") == nil)
+    }
+
+    /// spec 048 FR-001: the parent of a flat subagent file is the session
+    /// file beside its session folder.
+    @Test func flatSubagentFileHasTheSessionFileAsParent() {
+        #expect(SessionProfile.parentSessionPath(of: "/Users/tester/.claude/projects/proj-alpha/11111111-1111-1111-1111-111111111111/subagents/agent-1.jsonl")
+                == "/Users/tester/.claude/projects/proj-alpha/11111111-1111-1111-1111-111111111111.jsonl")
+    }
+
+    /// spec 048 FR-001, edge case: should a future Claude Code nest subagent
+    /// files deeper, the outermost `subagents` segment names the parent.
+    @Test func outermostSubagentsSegmentWinsUnderNesting() {
+        #expect(SessionProfile.parentSessionPath(of: "/Users/tester/.claude/projects/proj-alpha/11111111-1111-1111-1111-111111111111/subagents/agent-1/subagents/agent-2.jsonl")
+                == "/Users/tester/.claude/projects/proj-alpha/11111111-1111-1111-1111-111111111111.jsonl")
+    }
+
+    /// spec 048 FR-001: a `subagents` folder without a session folder yields
+    /// a parent path that never exists, so the index finds no parent.
+    @Test func subagentsFolderWithoutASessionFolderYieldsANonexistentParent() {
+        #expect(SessionProfile.parentSessionPath(of: "/Users/tester/.claude/projects/proj-alpha/subagents/agent-1.jsonl")
+                == "/Users/tester/.claude/projects/proj-alpha.jsonl")
+    }
 }

@@ -330,16 +330,19 @@ public actor SessionLogSource: WindowSensitiveSource {
     /// The log line of a refresh. `%ld` because the counters are `Int`:
     /// `%d` reads 32 bits and turned byte counts above 2 GB negative.
     /// `directories` is the number of directories that existed and were
-    /// read, main and additional (spec 035 FR-016). The profile counts say
-    /// how many files read in this refresh named a configured directory and
-    /// how many named none, so a change of Claude Code's file format shows
-    /// up (spec 037 FR-012). `cpu` is the process's CPU seconds between the
-    /// start and the end of the refresh, whatever else the app did
-    /// meanwhile (spec 039 FR-007).
+    /// read, main and additional (spec 035 FR-016). The profile counts are
+    /// three disjoint buckets over the distinct files read in this refresh:
+    /// how many named a configured directory, how many inherited their
+    /// profile from their parent session file, and how many named none, so
+    /// a change of Claude Code's file format shows up and the inheritance
+    /// stays observable (spec 037 FR-012, spec 048 FR-004,
+    /// contracts/diagnostic-log.md). `cpu` is the process's CPU seconds
+    /// between the start and the end of the refresh, whatever else the app
+    /// did meanwhile (spec 039 FR-007).
     static func statsLine(_ stats: LogIndexStats, directories: Int, elapsed: TimeInterval, cpu: Double? = nil) -> String {
-        let line = String(format: "directories read %ld, files seen %ld, re-read %ld (%ld bytes), records since collection start %ld, profile named %ld, none %ld, %.3f s",
+        let line = String(format: "directories read %ld, files seen %ld, re-read %ld (%ld bytes), records since collection start %ld, profile named %ld, inherited %ld, none %ld, %.3f s",
                           directories, stats.filesSeen, stats.filesRead, stats.bytesRead, stats.recordsInWindow,
-                          stats.filesWithProfile, stats.filesWithoutProfile, elapsed)
+                          stats.filesWithProfile, stats.filesWithInheritedProfile, stats.filesWithoutProfile, elapsed)
         return cpu.map { line + String(format: ", cpu %.1f s", $0) } ?? line
     }
 
