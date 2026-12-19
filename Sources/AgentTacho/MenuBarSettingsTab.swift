@@ -27,15 +27,6 @@ struct MenuBarSettingsTab: View {
         VStack(alignment: .leading, spacing: 12) {
             preview
             levelSettings
-            // The preview follows the toggle through `BarLayout.segments`;
-            // the dropdown's bars and notes stay (spec 011 FR-014, spec 025). The toggle
-            // covers both markers (spec 017 FR-010). The markers point down in
-            // direction remaining (spec 030 FR-011).
-            Toggle("Show \(RunOutGlyph.text(burnsFast: false, direction: draft.displayDirection)) or "
-                   + "\(RunOutGlyph.text(burnsFast: true, direction: draft.displayDirection)) when an entry will run out before it resets",
-                   isOn: $draft.showsRunOutMarker)
-                // The bottom of the menubar-settings strip (spec 031 FR-011a).
-                .shotIdentifier("agenttacho.menubarRunOutToggle")
             let rows = ArrangementEditor.rows(draft)
             if rows.isEmpty {
                 Text("No accounts configured. Add one in the Accounts tab.")
@@ -122,6 +113,17 @@ struct MenuBarSettingsTab: View {
                 .toggleStyle(.checkbox)
             Toggle("Show time until reset at a limit", isOn: $draft.showResetCountdown)
                 .toggleStyle(.checkbox)
+            // In this stack so all three checkboxes share one spacing.
+            // The preview follows the toggle through `BarLayout.segments`;
+            // the dropdown's bars and notes stay (spec 011 FR-014, spec 025). The toggle
+            // covers both markers (spec 017 FR-010). The markers point down in
+            // direction remaining (spec 030 FR-011).
+            Toggle("Show \(RunOutGlyph.text(burnsFast: false, direction: draft.displayDirection)) or "
+                   + "\(RunOutGlyph.text(burnsFast: true, direction: draft.displayDirection)) when an entry will run out before it resets",
+                   isOn: $draft.showsRunOutMarker)
+                .toggleStyle(.checkbox)
+                // The bottom of the menubar-settings strip (spec 031 FR-011a).
+                .shotIdentifier("agenttacho.menubarRunOutToggle")
         }
     }
 
