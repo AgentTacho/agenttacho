@@ -117,12 +117,13 @@ public actor RefreshCoordinator {
     /// the other way round): both run, one after the other (spec 010 FR-007,
     /// FR-008). A scheduled tick replaces it.
     private var pendingQuickRetry = false
-    /// True when a spaced trigger that ignores the adaptive pace (manual,
-    /// wake, settings, launch, dropdown open, return from idle) arrived
-    /// while a refresh ran; the next run then ignores the pace for
-    /// endpoints not tried in the last 60 s, even when a scheduled tick took
-    /// the pending place (spec 016 FR-014).
-    private var pendingPaceExempt = false
+    /// Set when a trigger that ignores the adaptive pace (manual, wake,
+    /// settings, launch, dropdown open, return from idle) arrived while a
+    /// refresh ran: the shortest spacing of those triggers (0 for launch).
+    /// The next run then ignores the pace for endpoints not tried within
+    /// that spacing, as the merged request itself would have called, even
+    /// when a scheduled tick took the pending place (spec 016 FR-014).
+    private var pendingPaceExemptSpacing: TimeInterval?
     /// The same for a rate-limit retry or a quick retry, which have no
     /// spacing: the next run ignores the pace for every endpoint (FR-014).
     private var pendingRetryMerged = false
@@ -228,7 +229,8 @@ public actor RefreshCoordinator {
             if trigger == .retry || trigger == .quickRetry {
                 pendingRetryMerged = true
             } else if trigger != .scheduled && trigger != .local {
-                pendingPaceExempt = true
+                let spacing = EndpointPolicy.spacing(for: trigger) ?? 0
+                pendingPaceExemptSpacing = min(pendingPaceExemptSpacing ?? spacing, spacing)
             }
             // Clicks during a run collapse into one follow-up (spec 021 FR-006).
             if trigger == .manual { pendingManual = true }
@@ -333,12 +335,12 @@ public actor RefreshCoordinator {
 
     private func runLoop(trigger initial: RefreshTrigger) async {
         var trigger = initial
-        var paceExempt = false
+        var paceExemptSpacing: TimeInterval?
         var retryMerged = false
         var manualMerged = false
         while true {
             pendingTrigger = nil
-            pendingPaceExempt = false
+            pendingPaceExemptSpacing = nil
             pendingManual = false
             // A quick retry still waiting behind this run keeps its merge,
             // should a scheduled tick take its place (FR-014).
@@ -349,7 +351,7 @@ public actor RefreshCoordinator {
             // the follow-up refresh (spec 017 FR-003, research R5).
             let pricesChangedBefore = pricesMayHaveChanged
             pricesMayHaveChanged = false
-            var snapshot = await performRefresh(trigger: trigger, paceExempt: paceExempt, retryMerged: retryMerged,
+            var snapshot = await performRefresh(trigger: trigger, paceExemptSpacing: paceExemptSpacing, retryMerged: retryMerged,
                                                 manualMerged: manualMerged)
             let pricesChanged = pricesChangedBefore || pricesMayHaveChanged || overridesChangedInLastRefresh
             observations = observations.updated(with: snapshot, budgetPricesChanged: pricesChanged)
@@ -359,7 +361,7 @@ public actor RefreshCoordinator {
             latestSnapshot = snapshot
             previousSnapshot = snapshot
             continuation.yield(snapshot)
-            paceExempt = pendingPaceExempt
+            paceExemptSpacing = pendingPaceExemptSpacing
             retryMerged = pendingRetryMerged
             manualMerged = pendingManual
             if let next = pendingTrigger {
@@ -387,7 +389,7 @@ public actor RefreshCoordinator {
 
     /// `manualMerged` is a click on "Refresh now" merged into this run's
     /// trigger (spec 021 FR-003a).
-    private func performRefresh(trigger: RefreshTrigger, paceExempt: Bool = false, retryMerged: Bool = false,
+    private func performRefresh(trigger: RefreshTrigger, paceExemptSpacing: TimeInterval? = nil, retryMerged: Bool = false,
                                 manualMerged: Bool = false) async -> UsageSnapshot {
         let started = clock()
         let (configuration, configError) = configStore.load()
@@ -467,14 +469,14 @@ public actor RefreshCoordinator {
         // Only a scheduled run is held back by the pace. One that stands in
         // for a merged retry or quick retry is not (they have no spacing);
         // one that stands in for a merged manual, wake, dropdown-open or
-        // return-from-idle request is not for each endpoint not tried in the
-        // last 60 s, as that request itself would have been spaced (FR-011,
-        // FR-012, FR-014).
+        // return-from-idle request is not for each endpoint not tried within
+        // that request's spacing, as the request itself would have been
+        // spaced (FR-011, FR-012, FR-014).
         func merged(_ endpoint: PacedEndpoint) -> Bool {
             guard trigger == .scheduled else { return false }
             if retryMerged { return true }
-            guard paceExempt else { return false }
-            return pace.lastTriedAt(endpoint).map { started.timeIntervalSince($0) >= EndpointPolicy.minimumSpacing } ?? true
+            guard let spacing = paceExemptSpacing else { return false }
+            return pace.lastTriedAt(endpoint).map { started.timeIntervalSince($0) >= spacing } ?? true
         }
         let claudePaced = trigger == .scheduled && !merged(.claude)
         let codexPaced = trigger == .scheduled && !merged(.codex)

@@ -2725,6 +2725,28 @@ actor ProbeCodexSource: EndpointGatedSource {
         #expect(s.logText().contains("pace: scheduled run merged with an earlier request, pace not applied"))
     }
 
+    /// A merged dropdown open keeps its own 180 s spacing: 120 s after the
+    /// last Claude call the merged run stays paced, as the dropdown-open
+    /// request itself would have been spaced.
+    @Test func mergedDropdownOpenKeepsItsLongerSpacing() async throws {
+        let s = try await Self.setup("pace-merge-open")
+        defer { try? FileManager.default.removeItem(at: s.dir) }
+        await s.refresh(at: 0, .launch)
+        #expect(await s.ticks(stride(from: 5, through: 15, by: 5)) == [5, 15])
+        let gated = GatedSource(name: "slow-scan")
+        await s.coordinator.register(gated)
+        s.clock.advance(s.t(17).timeIntervalSince(s.clock.now()))
+        await s.coordinator.requestRefresh(trigger: .scheduled)
+        #expect(await waitUntil { await gated.calls == 1 })
+        await s.coordinator.requestRefresh(trigger: .dropdownOpen)
+        await s.coordinator.requestRefresh(trigger: .scheduled)
+        await gated.release()
+        #expect(await waitUntil { await !s.coordinator.isRunning })
+        #expect(await s.coordinator.refreshCount == 6)
+        #expect(await s.claude.calls == 3)
+        #expect(!s.logText().contains("pace: scheduled run merged"))
+    }
+
     /// FR-011, FR-012: the merged run keeps the 60 s spacing; right after a
     /// call it makes none, as neither merged request would have.
     @Test func mergedRunKeepsTheSpacing() async throws {
