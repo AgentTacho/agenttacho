@@ -574,6 +574,7 @@ public actor RefreshCoordinator {
             if let outcome = FetchOutcome.combined(outcomes) {
                 if let retryAt = policy.record(outcome, now: started) {
                     scheduleRetry(at: retryAt, trigger: .retry)
+                    if outcome.isRateLimited { holdRateLimitedValues(until: retryAt, in: &results) }
                 } else if outcome == .success, (trigger != .quickRetry && !claudeNoAnswerOnly) || retryTrigger == .retry {
                     // A successful quick retry or no-answer-only run ends
                     // only a rate-limit retry, never a settings follow-up
@@ -1134,6 +1135,33 @@ public actor RefreshCoordinator {
             lastNetworkResults[name]?.result = .success(.subscriptions(entries))
         }
         return ended.sorted()
+    }
+
+    /// The first 429 of a streak keeps the Claude values that were live in
+    /// the last result unmarked until the rate-limit retry at `retryAt`,
+    /// like the grace period of a transport failure (spec 010 FR-005): the
+    /// usage service often refuses one request and answers the next a
+    /// minute later (log 2026-12-14 to 2026-12-19). A refused retry
+    /// schedules no new retry, so its entries stay stale. Saved values
+    /// never get the grace period.
+    private func holdRateLimitedValues(until retryAt: Date, in results: inout [SourceResult]) {
+        guard let previous = previousSnapshot, !previous.isPreliminary else { return }
+        for index in results.indices where results[index].isNetworkBound {
+            guard case .success(.subscriptions(var entries)) = results[index].result else { continue }
+            var held: [String] = []
+            for (id, entry) in entries where entry.fetchOutcome?.isRateLimited == true && entry.status != nil {
+                guard case .stale(let lastGoodAt, let error) = entry.state,
+                      previous.subscriptions[id]?.state.isOk == true else { continue }
+                entries[id]?.state = .retrying(lastGoodAt: lastGoodAt, error: error, retryAt: retryAt)
+                held.append(id)
+            }
+            guard !held.isEmpty else { continue }
+            results[index].result = .success(.subscriptions(entries))
+            lastNetworkResults[results[index].name] = results[index]
+            for id in held.sorted() {
+                log.append(source: "refresh", message: "\(id): rate limited, values kept unmarked until the retry at \(iso(retryAt))")
+            }
+        }
     }
 
     /// A reused result keeps the time of the refresh that produced it.
