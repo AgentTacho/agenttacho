@@ -14,12 +14,17 @@ public struct Aggregator: Sendable {
     /// while Unassigned and subscription breakdowns stay on the weekly
     /// window (spec 003 FR-008, FR-009, research R3).
     ///
+    /// `codexPlanWindows` holds the weekly window of a Codex plan account,
+    /// by account id, as its limits report it; its token Details count over
+    /// that window instead of the weekly one.
+    ///
     /// `staleHarnesses` names harnesses whose records were carried over from
     /// an earlier read; every entry containing one of their records is marked
     /// stale (spec 006 FR-005, research R7).
     public func aggregate(records: [UsageRecord], subscriptions: [String: SubscriptionEntry],
                           configuration: Configuration, window: DateInterval, windowSource: WindowSource,
-                          now: Date, calendar: Calendar, staleHarnesses: Set<Harness> = []) -> UsageSnapshot {
+                          now: Date, calendar: Calendar, staleHarnesses: Set<Harness> = [],
+                          codexPlanWindows: [String: DateInterval] = [:]) -> UsageSnapshot {
         func isStale(_ recs: [UsageRecord]) -> Bool {
             !staleHarnesses.isEmpty && recs.contains { staleHarnesses.contains($0.harness) }
         }
@@ -145,13 +150,16 @@ public struct Aggregator: Sendable {
             subscriptionEntries[id] = copy
         }
 
-        // Codex subscription accounts: token counts over the weekly window,
+        // Codex subscription accounts: token counts over the account's own
+        // weekly window when its limits report one, else the weekly window;
         // no cost, no budget (spec 006 FR-017).
         var codexPlanTokens: [String: TokenAccountEntry] = [:]
         for account in configuration.codexSubscriptionAccounts {
-            let recs = Self.inWindow(byAccount[account.id] ?? [], window)
-            codexPlanTokens[account.id] = TokenAccountEntry(breakdown: breakdown(of: recs, priced: false, window: window,
-                                                                              lastDay: weeklyLastDay, calendar: calendar),
+            let planWindow = codexPlanWindows[account.id] ?? window
+            let recs = Self.inWindow(byAccount[account.id] ?? [], planWindow)
+            codexPlanTokens[account.id] = TokenAccountEntry(breakdown: breakdown(of: recs, priced: false, window: planWindow,
+                                                                              lastDay: lastDay(of: planWindow, calendar: calendar),
+                                                                              calendar: calendar),
                                                          incomplete: false, stale: isStale(recs))
         }
 

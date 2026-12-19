@@ -63,8 +63,18 @@ public struct WindowResolver: Sendable {
     /// account's own (spec 004 FR-009), or an own budget without an amount
     /// (spec 043 FR-003, spec 041 research R3) is monthly (spec 003
     /// research R2). Budget owners and own budgets without an amount then
-    /// filter to their own window in the aggregator.
-    public func collectionWindow(weekly: DateInterval, now: Date, configuration: Configuration, calendar: Calendar) -> DateInterval {
+    /// filter to their own window in the aggregator. `planWindows`, the
+    /// weekly windows of Codex plan accounts, widen it further, since a
+    /// Codex week rarely starts with the Claude-aligned one.
+    public func collectionWindow(weekly: DateInterval, now: Date, configuration: Configuration, calendar: Calendar,
+                                 planWindows: [DateInterval] = []) -> DateInterval {
+        let widened = planWindows.reduce(weekly) {
+            DateInterval(start: min($0.start, $1.start), end: max($0.end, $1.end))
+        }
+        return monthlyCollection(weekly: widened, now: now, configuration: configuration, calendar: calendar)
+    }
+
+    private func monthlyCollection(weekly: DateInterval, now: Date, configuration: Configuration, calendar: Calendar) -> DateInterval {
         // The budget owners include a monthly group with an amount and
         // without members; the accounts' counting period adds monthly own
         // budgets without an amount and members of monthly groups without
