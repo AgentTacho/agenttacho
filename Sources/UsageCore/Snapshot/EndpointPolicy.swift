@@ -9,7 +9,8 @@ public enum RefreshTrigger: String, Sendable, CaseIterable {
     case quickRetry
     /// The refresh when the dropdown opens (spec 016 FR-012) and the one
     /// when the user returns from idle (spec 016 FR-011). Both are spaced
-    /// like `.wake` and ignore the adaptive pace (research R6).
+    /// by `EndpointPolicy.passiveSpacing` and ignore the adaptive pace
+    /// (research R6).
     case dropdownOpen, idleReturn
 
     /// While a refresh runs, one pending trigger is kept: the one with the
@@ -67,9 +68,23 @@ public struct EndpointPolicy: Equatable, Sendable {
         case fetchNoAnswer(retryAt: Date?)
     }
 
-    /// Minimum time between endpoint calls for `manual`, `wake`, `settings`,
-    /// `dropdownOpen` and `idleReturn` (spec 016 FR-011, FR-012).
+    /// Minimum time between endpoint calls for `manual`, `wake` and
+    /// `settings` (spec 016 FR-011, FR-012).
     public static let minimumSpacing: TimeInterval = 60
+    /// Minimum time between endpoint calls for `dropdownOpen` and
+    /// `idleReturn`, which the user does not ask for: bursts of them drew
+    /// 429s from the usage service (log 2026-12-14 to 2026-12-19).
+    public static let passiveSpacing: TimeInterval = 180
+
+    /// The minimum time since the last call before `trigger` may call the
+    /// endpoint; nil for triggers without a spacing.
+    public static func spacing(for trigger: RefreshTrigger) -> TimeInterval? {
+        switch trigger {
+        case .manual, .wake, .settings: return minimumSpacing
+        case .dropdownOpen, .idleReturn: return passiveSpacing
+        case .scheduled, .launch, .retry, .local, .quickRetry: return nil
+        }
+    }
     /// First backoff after a 429 without `Retry-After` or with a wait of 0;
     /// doubles per consecutive 429.
     public static let defaultBackoff: TimeInterval = 60
@@ -117,7 +132,7 @@ public struct EndpointPolicy: Equatable, Sendable {
             return noAnswerRetry ? .fetchNoAnswer(retryAt: nil) : .reuse(reason: "already fresh", retryAt: nil)
         }
         let elapsed = now.timeIntervalSince(last)
-        if [.manual, .wake, .settings, .dropdownOpen, .idleReturn].contains(trigger), elapsed < Self.minimumSpacing {
+        if let spacing = Self.spacing(for: trigger), elapsed < spacing {
             // A spaced subscription edit still needs fresh data: ask for a
             // follow-up as soon as the spacing allows a fetch.
             let followUp = trigger == .settings ? last.addingTimeInterval(Self.minimumSpacing) : nil

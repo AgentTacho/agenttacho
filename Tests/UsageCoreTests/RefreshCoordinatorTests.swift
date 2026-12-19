@@ -1552,6 +1552,59 @@ actor ScriptedNetworkSource: NetworkBoundSource {
         return Setup(coordinator: coordinator, dir: dir, clock: clock, retryGate: retryGate, quickGate: quickGate, network: network)
     }
 
+    static let limited = SubscriptionEntry(status: status, state: .stale(lastGoodAt: lastGood, error: "usage endpoint returned HTTP 429"),
+                                           fetchOutcome: .rateLimited(retryAfter: 0))
+
+    /// The first 429 after live values keeps them unmarked, without a source
+    /// error, until the rate-limit retry; a dropdown open in between reuses
+    /// them as they are. Only a refused retry turns them stale. The usage
+    /// service often refuses one request and answers the next a minute
+    /// later (log 2026-12-14 to 2026-12-19).
+    @Test func firstRateLimitKeepsLiveValuesUnmarkedUntilTheRetry() async throws {
+        let s = try await Self.setup("rl-grace", output: Self.output(["acc-max": Self.ok()]))
+        defer { try? FileManager.default.removeItem(at: s.dir) }
+        _ = await s.coordinator.refreshAndWait(trigger: .launch)
+        s.clock.advance(300)
+        await s.network.setOutput(Self.output(["acc-max": Self.limited]))
+        let held = await s.coordinator.refreshAndWait(trigger: .scheduled)
+        let retryAt = Self.start.addingTimeInterval(360)
+        #expect(held.subscriptions["acc-max"]?.state
+                == .retrying(lastGoodAt: Self.lastGood, error: "usage endpoint returned HTTP 429", retryAt: retryAt))
+        #expect(held.subscriptions["acc-max"]?.status == Self.status)
+        #expect(held.sourceErrors.isEmpty)
+        #expect(held.nextRetryAt == retryAt)
+        #expect(s.logText().contains("acc-max: rate limited, values kept unmarked until the retry at"))
+
+        s.clock.advance(30)
+        let reused = await s.coordinator.refreshAndWait(trigger: .dropdownOpen)
+        #expect(reused.subscriptions["acc-max"]?.state == held.subscriptions["acc-max"]?.state)
+        #expect(reused.sourceErrors.isEmpty)
+
+        s.clock.advance(31)
+        let before = await s.coordinator.refreshCount
+        await s.retryGate.open()
+        #expect(await waitUntil {
+            let count = await s.coordinator.refreshCount
+            let running = await s.coordinator.isRunning
+            return count == before + 1 && !running
+        })
+        let refused = try #require(await s.coordinator.latestSnapshot)
+        #expect(refused.subscriptions["acc-max"]?.state == .stale(lastGoodAt: Self.lastGood, error: "usage endpoint returned HTTP 429"))
+        #expect(refused.sourceErrors.count == 1)
+        #expect(await s.network.triggers == [.launch, .scheduled, .retry])
+    }
+
+    /// A 429 without live values in this run (the first request after
+    /// launch) has nothing to keep unmarked: it is stale with an error.
+    @Test func rateLimitWithoutLiveValuesIsStaleAtOnce() async throws {
+        let s = try await Self.setup("rl-no-live", output: Self.output(["acc-max": Self.limited]))
+        defer { try? FileManager.default.removeItem(at: s.dir) }
+        let first = await s.coordinator.refreshAndWait(trigger: .launch)
+        #expect(first.subscriptions["acc-max"]?.state == .stale(lastGoodAt: Self.lastGood, error: "usage endpoint returned HTTP 429"))
+        #expect(first.sourceErrors.count == 1)
+        #expect(first.nextRetryAt == Self.start.addingTimeInterval(60))
+    }
+
     /// spec 040 FR-012: the coordinator's summary names the shown windows.
     @Test func summaryNamesTheShownWindows() async throws {
         let reset = isoDate("2026-10-16T08:00:00Z")
@@ -2475,7 +2528,8 @@ actor ProbeCodexSource: EndpointGatedSource {
         #expect(called == [40])
         #expect(!s.logText().contains("pace: claude interval back to base"))
         s.records.records = [paceRecord(.openCode, at: s.t(41))]
-        await s.refresh(at: 42, .dropdownOpen)
+        // Past the 180 s spacing of a dropdown-open call.
+        await s.refresh(at: 43, .dropdownOpen)
         #expect(s.logText().contains("pace: claude interval back to base (activity)"))
     }
 
@@ -2671,6 +2725,28 @@ actor ProbeCodexSource: EndpointGatedSource {
         #expect(s.logText().contains("pace: scheduled run merged with an earlier request, pace not applied"))
     }
 
+    /// A merged dropdown open keeps its own 180 s spacing: 120 s after the
+    /// last Claude call the merged run stays paced, as the dropdown-open
+    /// request itself would have been spaced.
+    @Test func mergedDropdownOpenKeepsItsLongerSpacing() async throws {
+        let s = try await Self.setup("pace-merge-open")
+        defer { try? FileManager.default.removeItem(at: s.dir) }
+        await s.refresh(at: 0, .launch)
+        #expect(await s.ticks(stride(from: 5, through: 15, by: 5)) == [5, 15])
+        let gated = GatedSource(name: "slow-scan")
+        await s.coordinator.register(gated)
+        s.clock.advance(s.t(17).timeIntervalSince(s.clock.now()))
+        await s.coordinator.requestRefresh(trigger: .scheduled)
+        #expect(await waitUntil { await gated.calls == 1 })
+        await s.coordinator.requestRefresh(trigger: .dropdownOpen)
+        await s.coordinator.requestRefresh(trigger: .scheduled)
+        await gated.release()
+        #expect(await waitUntil { await !s.coordinator.isRunning })
+        #expect(await s.coordinator.refreshCount == 6)
+        #expect(await s.claude.calls == 3)
+        #expect(!s.logText().contains("pace: scheduled run merged"))
+    }
+
     /// FR-011, FR-012: the merged run keeps the 60 s spacing; right after a
     /// call it makes none, as neither merged request would have.
     @Test func mergedRunKeepsTheSpacing() async throws {
@@ -2820,7 +2896,8 @@ actor ProbeCodexSource: EndpointGatedSource {
         await s.refresh(at: 0, .launch)
         s.clock.advance(30)
         #expect(await s.coordinator.refreshOnOpenIfDue() == false)
-        s.clock.advance(60)
+        // Past the 180 s spacing of a dropdown-open call.
+        s.clock.advance(150)
         #expect(await s.coordinator.refreshOnOpenIfDue())
         #expect(await waitUntil {
             let count = await s.coordinator.refreshCount
@@ -2883,7 +2960,7 @@ actor ProbeCodexSource: EndpointGatedSource {
     }
 
     /// FR-011: the return-from-idle refresh ignores the endpoint pace but
-    /// keeps the 60 s spacing.
+    /// keeps its 180 s spacing.
     @Test func idleReturnCallsRegardlessOfThePaceButIsSpaced() async throws {
         let s = try await Pace.setup("cond-return")
         defer { try? FileManager.default.removeItem(at: s.dir) }
@@ -2893,6 +2970,8 @@ actor ProbeCodexSource: EndpointGatedSource {
         await s.refresh(at: 15.5, .idleReturn)
         #expect(await s.claude.calls == 3, "spaced: last call 30 s ago")
         await s.refresh(at: 17, .idleReturn)
+        #expect(await s.claude.calls == 3, "spaced: last call 120 s ago")
+        await s.refresh(at: 18, .idleReturn)
         #expect(await s.claude.calls == 4, "Claude due only at 35, called anyway")
         #expect(s.logText().contains("trigger idleReturn, endpoint fetched"))
     }

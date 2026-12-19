@@ -282,13 +282,16 @@ extension EndpointPolicy.Decision {
         }
     }
 
+    /// Opening the dropdown and returning from idle are spaced by 180 s,
+    /// longer than a click: bursts of them drew 429s from the usage service
+    /// (log 2026-12-14 to 2026-12-19).
     @Test func newTriggersAreSpacedWithoutAFollowUp() {
         for trigger in newTriggers {
             var policy = EndpointPolicy(refreshInterval: 300)
             _ = policy.decide(.launch, now: t0)
             _ = policy.record(.success, now: t0)
-            #expect(policy.decide(trigger, now: t0.addingTimeInterval(59)) == .reuse(reason: "last fetch 59 s ago", retryAt: nil), "trigger \(trigger)")
-            #expect(policy.decide(trigger, now: t0.addingTimeInterval(60)) == .fetch, "trigger \(trigger)")
+            #expect(policy.decide(trigger, now: t0.addingTimeInterval(179)) == .reuse(reason: "last fetch 179 s ago", retryAt: nil), "trigger \(trigger)")
+            #expect(policy.decide(trigger, now: t0.addingTimeInterval(180)) == .fetch, "trigger \(trigger)")
         }
     }
 
