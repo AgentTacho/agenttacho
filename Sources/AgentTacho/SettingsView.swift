@@ -213,6 +213,10 @@ struct GeneralSettingsTab: View {
             // window edge (HIG "Sidebars"); nested in a tab it made the only
             // translucent strip of the window (walkthrough 2026-10-22).
             .scrollContentBackground(.hidden)
+            // A sidebar list follows the system "Sidebar icon size"; at
+            // Large its rows outgrow the 13 pt forms beside it. Medium
+            // keeps the page list at the window's body size.
+            .environment(\.sidebarRowSize, .medium)
             .frame(width: 170)
             Divider()
             pageView(GeneralSettingsPage(stored: storedPage))
