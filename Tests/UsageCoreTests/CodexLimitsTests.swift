@@ -39,6 +39,18 @@ import Testing
         #expect(atReset[0].usedPercent == 0)
     }
 
+    /// The weekly window's interval: its reset minus its length, while the
+    /// reset is ahead; nothing without a weekly window, without a reset or
+    /// once the reset passed.
+    @Test func weeklyIntervalEndsAtTheWeeklyReset() {
+        let observation = Self.observation([Self.window(300, 90, resetsIn: 3600), Self.window(10080, 40, resetsIn: 86400)])
+        let reset = Self.now.addingTimeInterval(86400)
+        #expect(observation.weeklyInterval(now: Self.now) == DateInterval(start: reset.addingTimeInterval(-7 * 86400), end: reset))
+        #expect(Self.observation([Self.window(300, 90)]).weeklyInterval(now: Self.now) == nil)
+        #expect(Self.observation([Self.window(10080, 40, resetsIn: nil)]).weeklyInterval(now: Self.now) == nil)
+        #expect(Self.observation([Self.window(10080, 40, resetsIn: 0)]).weeklyInterval(now: Self.now) == nil)
+    }
+
     @Test func duplicateWindowNamesKeepTheFirst() {
         let observation = Self.observation([Self.window(10080, 10), Self.window(10000, 99)])
         #expect(observation.windows.count == 1)

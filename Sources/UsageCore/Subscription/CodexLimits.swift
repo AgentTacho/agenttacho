@@ -92,6 +92,17 @@ public struct CodexLimitObservation: Equatable, Sendable {
         }
         .sorted { $0.lengthMinutes < $1.lengthMinutes }
     }
+
+    /// The interval of the weekly window: its reset minus its length. Nil
+    /// without a weekly window or a reset, and once the reset passed, since
+    /// the next Codex week starts with the next use, not at the reset.
+    /// The Codex plan's token Details count over it (issue: Codex Details
+    /// counted over the Claude-aligned week).
+    public func weeklyInterval(now: Date) -> DateInterval? {
+        guard let weekly = windows.first(where: { $0.name == "weekly" }),
+              let resetsAt = weekly.resetsAt, resetsAt > now else { return nil }
+        return DateInterval(start: resetsAt.addingTimeInterval(-TimeInterval(weekly.lengthMinutes) * 60), end: resetsAt)
+    }
 }
 
 /// Where the shown values of a Codex subscription account come from

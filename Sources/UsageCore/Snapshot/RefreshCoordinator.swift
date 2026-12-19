@@ -413,7 +413,11 @@ public actor RefreshCoordinator {
         let effectiveReset = lastAlignmentReset.flatMap { $0.accountId == alignmentId ? $0 : nil }
         let (initialWindow, _) = resolver.resolve(now: started, alignmentReset: effectiveReset,
                                                   fallback: configuration.weekFallback, calendar: calendar)
-        let initialCollection = resolver.collectionWindow(weekly: initialWindow, now: started, configuration: configuration, calendar: calendar)
+        // The Codex weeks of the last result widen the scan from the start,
+        // so a known Codex week needs no re-run below.
+        let initialPlanWindows = Self.codexPlanWindows(previousSnapshot?.codexLimits ?? [:], configuration: configuration, now: started)
+        let initialCollection = resolver.collectionWindow(weekly: initialWindow, now: started, configuration: configuration,
+                                                          calendar: calendar, planWindows: Array(initialPlanWindows.values))
         let context = RefreshContext(configuration: configuration, window: initialCollection, now: started, trigger: trigger)
 
         policy.refreshInterval = TimeInterval(configuration.refreshIntervalSeconds)
@@ -625,9 +629,18 @@ public actor RefreshCoordinator {
         let finalReset = lastAlignmentReset.flatMap { $0.accountId == alignmentId ? $0 : nil }
         let (window, windowSource) = resolver.resolve(now: started, alignmentReset: finalReset,
                                                       fallback: configuration.weekFallback, calendar: calendar)
+        // The Codex weeks of this refresh, else of the last result when the
+        // limits source failed or skipped an account.
+        var fetchedCodexLimits = previousSnapshot?.codexLimits ?? [:]
+        for case .success(.codexLimits(let entries)) in results.map(\.result) {
+            fetchedCodexLimits.merge(entries) { _, new in new }
+        }
+        let planWindows = Self.codexPlanWindows(fetchedCodexLimits, configuration: configuration, now: started)
         // Monthly windows do not move with the reset; only a weekly window
-        // that now starts before the collection start forces a re-run.
-        let collection = resolver.collectionWindow(weekly: window, now: started, configuration: configuration, calendar: calendar)
+        // or a Codex week that now starts before the collection start
+        // forces a re-run.
+        let collection = resolver.collectionWindow(weekly: window, now: started, configuration: configuration,
+                                                   calendar: calendar, planWindows: Array(planWindows.values))
         if collection.start < initialCollection.start {
             let rerun = sources.filter { $0 is WindowSensitiveSource }
             if !rerun.isEmpty {
@@ -743,7 +756,8 @@ public actor RefreshCoordinator {
 
         var snapshot = aggregator.aggregate(records: records, subscriptions: subscriptions,
                                             configuration: configuration, window: window, windowSource: windowSource,
-                                            now: started, calendar: calendar, staleHarnesses: staleHarnesses)
+                                            now: started, calendar: calendar, staleHarnesses: staleHarnesses,
+                                            codexPlanWindows: planWindows)
         snapshot.generatedAt = started
         snapshot.sourceErrors = sourceErrors
         snapshot.configError = configError?.message
@@ -994,6 +1008,19 @@ public actor RefreshCoordinator {
                        ? "pace: \(endpoint.rawValue) interval back to base (activity)"
                        : "pace: \(endpoint.rawValue) interval \(Int(change.to)) s (no agent activity)")
         }
+    }
+
+    /// The weekly window of every configured Codex plan account whose limits
+    /// report one with a reset ahead, by account id.
+    static func codexPlanWindows(_ limits: [String: CodexLimitsEntry], configuration: Configuration,
+                                 now: Date) -> [String: DateInterval] {
+        var windows: [String: DateInterval] = [:]
+        for account in configuration.codexSubscriptionAccounts {
+            if let interval = limits[account.id]?.observation?.weeklyInterval(now: now) {
+                windows[account.id] = interval
+            }
+        }
+        return windows
     }
 
     /// Before the alignment account's first successful request, a saved

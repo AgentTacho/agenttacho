@@ -784,6 +784,26 @@ import Testing
                           staleHarnesses: [.codex]).codexPlanTokens["acc-codex"]?.stale == true)
     }
 
+    /// A Codex plan account with a known weekly window counts over that
+    /// window, not the Claude-aligned one: its day row starts on the day
+    /// the Codex week started.
+    @Test func codexPlanTokensCountOverTheAccountsOwnWeeklyWindow() throws {
+        let codexWeek = DateInterval(start: isoDate("2026-10-09T19:30:00Z"), end: isoDate("2026-10-16T19:30:00Z"))
+        let snapshot = aggregator.aggregate(records: [
+            // Before the Claude-aligned window, inside the Codex week.
+            makeRecord(id: "early", accountId: "acc-codex", timestamp: isoDate("2026-10-10T10:00:00Z"), input: 40, cost: nil, harness: .codex),
+            makeRecord(id: "now", accountId: "acc-codex", timestamp: isoDate("2026-10-13T08:00:00Z"), input: 2, cost: nil, harness: .codex),
+            // Before the Codex week started.
+            makeRecord(id: "old", accountId: "acc-codex", timestamp: isoDate("2026-10-09T10:00:00Z"), input: 1_000, cost: nil, harness: .codex),
+        ], subscriptions: [:], configuration: config(), window: window, windowSource: .fallback, now: now, calendar: utc,
+           codexPlanWindows: ["acc-codex": codexWeek])
+        let entry = try #require(snapshot.codexPlanTokens["acc-codex"])
+        #expect(entry.breakdown.totalTokens == 42)
+        #expect(entry.breakdown.perDay.first?.day == isoDate("2026-10-09T00:00:00Z"))
+        #expect(entry.breakdown.perDay.last?.day == isoDate("2026-10-16T00:00:00Z"))
+        #expect(entry.breakdown.perDay.map(\.inputTokens) == [0, 40, 0, 0, 2, 0, 0, 0])
+    }
+
     @Test func codexPlanTokensAreNotBudgetsOrTokenAccounts() {
         let snapshot = aggregate([makeRecord(id: "a", accountId: "acc-codex", input: 100, cost: 3, harness: .codex)])
         #expect(snapshot.tokenAccounts["acc-codex"] == nil)

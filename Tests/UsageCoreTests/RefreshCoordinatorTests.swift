@@ -1341,6 +1341,38 @@ final class ToggleCodexLimitsSource: UsageSource, @unchecked Sendable {
         #expect(snapshot.lastSuccessfulRefreshAt == snapshot.generatedAt)
     }
 
+    /// A Codex week that started before the weekly window widens the scan
+    /// in the same refresh, and the plan's tokens count over the Codex week;
+    /// the next refresh knows it from the start and scans once.
+    @Test func codexWeekBeforeTheWeeklyWindowWidensTheScan() async throws {
+        // Wednesday 2026-10-14: the Monday fallback starts Oct 12 00:00, the
+        // Codex week resetting Oct 16 12:00 started Oct 9 12:00.
+        let now = isoDate("2026-10-14T08:00:00Z")
+        let (coordinator, dir) = try makeCoordinator(configJSON: Self.json, name: "codex-week", clock: { now })
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let reset = isoDate("2026-10-16T12:00:00Z")
+        let weekly = CodexLimitWindow(lengthMinutes: 10080, usedPercent: 56, resetsAt: reset)
+        let entry = CodexLimitsEntry(observation: CodexLimitObservation(planType: "plus", observedAt: now, origin: .live, windows: [weekly]),
+                                     state: .live)
+        await coordinator.register(StaticSource(name: CodexLimitsSource.sourceName, output: .codexLimits(["acc-codex": entry])))
+        let logs = FakeLogSource()
+        logs.records = [makeRecord(id: "a", accountId: "acc-codex", timestamp: isoDate("2026-10-10T10:00:00Z"),
+                                   input: 70, cost: nil, harness: .codex)]
+        await coordinator.register(logs)
+
+        let first = await coordinator.refreshAndWait()
+        #expect(logs.contexts.map(\.window.start) == [isoDate("2026-10-12T00:00:00Z"), isoDate("2026-10-09T12:00:00Z")])
+        #expect(logs.resets == 1)
+        #expect(first.window.start == isoDate("2026-10-12T00:00:00Z"))
+        #expect(first.codexPlanTokens["acc-codex"]?.breakdown.totalTokens == 70)
+        #expect(first.codexPlanTokens["acc-codex"]?.breakdown.perDay.first?.day == isoDate("2026-10-09T00:00:00Z"))
+
+        _ = await coordinator.refreshAndWait()
+        #expect(logs.contexts.count == 3)
+        #expect(logs.resets == 1)
+        #expect(logs.contexts[2].window.start == isoDate("2026-10-09T12:00:00Z"))
+    }
+
     /// FR-006: an unreadable answer or a rejected sign-in is a source error.
     @Test func entrySourceErrorBecomesASourceError() async throws {
         let (coordinator, dir) = try makeCoordinator(configJSON: Self.json, name: "codex-limits-error")
