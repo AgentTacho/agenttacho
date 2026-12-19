@@ -117,6 +117,9 @@ public actor SessionLogSource: WindowSensitiveSource {
         for note in scan.additionalNotes {
             log?.append(source: name, message: note, level: .warning)
         }
+        for note in scan.routineNotes {
+            log?.append(source: name, message: note, level: .info)
+        }
         // One line per wildcard entry, so a user can tell whether it matched
         // (spec 035 FR-016), and the cap line when it is due (FR-005).
         for report in resolution.wildcards {

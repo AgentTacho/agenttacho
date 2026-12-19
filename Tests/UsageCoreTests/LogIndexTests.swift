@@ -1598,6 +1598,41 @@ extension LogIndexTests {
         #expect(LogDirectoryScanner().scan(targets: [ScanTarget(path: inside.path, isMain: false)]).files.count == 1)
     }
 
+    /// A `projects` link out of an additional directory into a tree that a
+    /// main directory reads anyway loses nothing: the skip is a routine
+    /// note at info, not a warning, whatever the order of the targets.
+    @Test func projectsLinkIntoATreeReadAnywayIsRoutine() throws {
+        let root = try makeTempDirectory("scan-targets-link-read")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let main = root.appendingPathComponent("main")
+        try Fixtures.install("vertex-session.jsonl", into: main, as: "p/s.jsonl")
+        let box = root.appendingPathComponent("box")
+        try FileManager.default.createDirectory(at: box, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: box.appendingPathComponent("projects"),
+                                                   withDestinationURL: main.appendingPathComponent("projects"))
+        let tree = Attributor.canonical(main.appendingPathComponent("projects").path)
+        for targets in [[ScanTarget(path: main.path, isMain: true), ScanTarget(path: box.path, isMain: false)],
+                        [ScanTarget(path: box.path, isMain: false), ScanTarget(path: main.path, isMain: true)]] {
+            let scan = LogDirectoryScanner().scan(targets: targets)
+            #expect(scan.files.count == 1)
+            #expect(scan.additionalNotes.isEmpty)
+            #expect(scan.routineNotes == ["\(box.path): skipped, projects links to \(tree), which is read anyway"])
+        }
+        // A link to a folder below a tree read anyway is routine too.
+        let sub = root.appendingPathComponent("sub")
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: sub.appendingPathComponent("projects"),
+                                                   withDestinationURL: main.appendingPathComponent("projects/p"))
+        let below = LogDirectoryScanner().scan(targets: [ScanTarget(path: main.path, isMain: true),
+                                                         ScanTarget(path: sub.path, isMain: false)])
+        #expect(below.additionalNotes.isEmpty)
+        #expect(below.routineNotes.count == 1)
+        // Without the main directory the same link still warns.
+        let alone = LogDirectoryScanner().scan(targets: [ScanTarget(path: box.path, isMain: false)])
+        #expect(alone.routineNotes.isEmpty)
+        #expect(alone.additionalNotes == ["\(box.path): skipped, projects is a link outside the directory"])
+    }
+
     /// FR-008: a folder under an additional `projects` tree that cannot be
     /// read is a log note, never a source error.
     @Test func unreadableFolderUnderAdditionalProjectsIsOnlyNoted() throws {

@@ -783,6 +783,25 @@ enum CodexFixtures {
         #expect(text.contains("WARN [codex] \(box.path): skipped, sessions is a link outside the directory"))
     }
 
+    /// A `sessions` link out of an additional home into the sessions of a
+    /// home read anyway loses nothing: the skip is logged at info.
+    @Test func sessionsLinkIntoAHomeReadAnywayIsRoutine() async throws {
+        let home = try makeTempDirectory("codex-additional-link-read")
+        defer { try? FileManager.default.removeItem(at: home) }
+        try CodexFixtures.install("apikey-session.jsonl", home: home.appendingPathComponent(".codex-api"))
+        let box = home.appendingPathComponent("box")
+        try FileManager.default.createDirectory(at: box, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: box.appendingPathComponent("sessions"),
+                                                   withDestinationURL: home.appendingPathComponent(".codex-api/sessions"))
+        let logURL = home.appendingPathComponent("usage.log")
+        let batch = try await run(home, Configuration(accounts: [Self.openAI("~/.codex-api", extra: ["~/box"])]), log: logURL)
+        #expect(!batch.records.isEmpty)
+        let tree = Attributor.canonical(home.appendingPathComponent(".codex-api/sessions").path)
+        let text = try String(contentsOf: logURL, encoding: .utf8)
+        #expect(text.contains("INFO [codex] \(box.path): skipped, sessions links to \(tree), which is read anyway"))
+        #expect(!text.contains("WARN [codex] \(box.path)"))
+    }
+
     /// FR-008: a rollout file under an additional home that cannot be read
     /// is logged and adds no issue.
     @Test func unreadableRolloutUnderAdditionalHomeIsOnlyLogged() async throws {

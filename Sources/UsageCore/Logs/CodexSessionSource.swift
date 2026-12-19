@@ -208,6 +208,15 @@ public actor CodexSessionSource: WindowSensitiveSource {
         // the reads happened before.
         var jobs: [ReadJob] = []
         var steps: [Step] = []
+        // The sessions trees read anyway: a main home's, and an additional
+        // home's when it stays inside the home.
+        let readTrees: [String] = scanned.compactMap { location in
+            let home = Attributor.canonical(location.directory)
+            let sessions = URL(fileURLWithPath: home).appendingPathComponent("sessions").path
+            guard fm.fileExists(atPath: sessions) else { return nil }
+            let tree = Attributor.canonical(sessions)
+            return location.isMain || tree.hasPrefix(home == "/" ? "/" : home + "/") ? tree : nil
+        }
         for location in scanned {
             var isDirectory: ObjCBool = false
             guard fm.fileExists(atPath: location.directory, isDirectory: &isDirectory), isDirectory.boolValue else {
@@ -240,8 +249,17 @@ public actor CodexSessionSource: WindowSensitiveSource {
             // skipped (spec 035 FR-006, FR-009).
             if !location.isMain, fm.fileExists(atPath: sessions.path),
                !Attributor.canonical(sessions.path).hasPrefix(home == "/" ? "/" : home + "/") {
-                steps.append(.log(DiagnosticMessage(level: .warning,
-                                                    text: "\(location.directory): skipped, sessions is a link outside the directory")))
+                // A link into a tree another home reads anyway, such as a
+                // profile folder sharing `~/.codex/sessions`, loses nothing
+                // and is routine.
+                let tree = Attributor.canonical(sessions.path)
+                if LogDirectoryScanner.isInside(tree, readTrees) {
+                    steps.append(.log(DiagnosticMessage(level: .info,
+                                                        text: "\(location.directory): skipped, sessions links to \(tree), which is read anyway")))
+                } else {
+                    steps.append(.log(DiagnosticMessage(level: .warning,
+                                                        text: "\(location.directory): skipped, sessions is a link outside the directory")))
+                }
                 continue
             }
             var scanErrors: [String] = []

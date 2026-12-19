@@ -23,14 +23,20 @@ public struct ScanResult: Sendable {
     /// Log lines for problems of additional directories, which never fail
     /// the source or add a problem to the dropdown (spec 035 FR-008).
     public var additionalNotes: [String]
+    /// Log lines for routine skips of additional directories that lose
+    /// nothing, logged at info: a `projects` link into a tree another
+    /// target reads anyway.
+    public var routineNotes: [String]
     /// Configured directories that existed and were readable, main and
     /// additional.
     public var scannedDirectories: Int
 
-    public init(files: [ScannedFile] = [], errors: [String] = [], additionalNotes: [String] = [], scannedDirectories: Int = 0) {
+    public init(files: [ScannedFile] = [], errors: [String] = [], additionalNotes: [String] = [], routineNotes: [String] = [],
+                scannedDirectories: Int = 0) {
         self.files = files
         self.errors = errors
         self.additionalNotes = additionalNotes
+        self.routineNotes = routineNotes
         self.scannedDirectories = scannedDirectories
     }
 }
@@ -71,6 +77,7 @@ public struct LogDirectoryScanner: Sendable {
         var result = ScanResult()
         var seen = Set<String>()
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
+        let readTrees = Self.treesRead(by: targets)
 
         for target in targets {
             let directory = target.path
@@ -102,7 +109,15 @@ public struct LogDirectoryScanner: Sendable {
             // only below itself: a `projects` link that leads elsewhere (to
             // the home folder or `/`) is skipped (spec 035 FR-006, FR-009).
             if !target.isMain && !projectsCanonical.path.hasPrefix(configDirectory == "/" ? "/" : configDirectory + "/") {
-                result.additionalNotes.append("\(directory): skipped, projects is a link outside the directory")
+                // A link into a tree another target reads anyway, such as
+                // a profile folder sharing the main `projects`, loses
+                // nothing and is routine.
+                let tree = Attributor.canonical(projectsCanonical.path)
+                if Self.isInside(tree, readTrees) {
+                    result.routineNotes.append("\(directory): skipped, projects links to \(tree), which is read anyway")
+                } else {
+                    result.additionalNotes.append("\(directory): skipped, projects is a link outside the directory")
+                }
                 continue
             }
             guard let enumerator = fm.enumerator(at: projectsCanonical, includingPropertiesForKeys: Array(keys),
@@ -137,4 +152,23 @@ public struct LogDirectoryScanner: Sendable {
         return result
     }
 
+    /// The canonical `projects` trees the targets read: every main
+    /// target's, and an additional target's when it stays inside it.
+    static func treesRead(by targets: [ScanTarget]) -> [String] {
+        let fm = FileManager.default
+        return targets.compactMap { target in
+            let projects = URL(fileURLWithPath: target.path).appendingPathComponent("projects").path
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: projects, isDirectory: &isDir), isDir.boolValue else { return nil }
+            let tree = Attributor.canonical(projects)
+            if target.isMain { return tree }
+            let directory = target.canonical ?? Attributor.canonical(target.path)
+            return tree.hasPrefix(directory == "/" ? "/" : directory + "/") ? tree : nil
+        }
+    }
+
+    /// True when `path` is one of `trees` or lies below one.
+    static func isInside(_ path: String, _ trees: [String]) -> Bool {
+        trees.contains { path == $0 || path.hasPrefix($0 == "/" ? "/" : $0 + "/") }
+    }
 }
