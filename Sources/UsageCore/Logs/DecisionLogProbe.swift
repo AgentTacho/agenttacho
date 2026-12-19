@@ -63,7 +63,9 @@ public enum ProbeResult: Equatable, Sendable {
     case timedOut
     /// A check of this directory from an earlier refresh still runs
     /// (FR-012), or the directory was left for a later refresh by the stuck
-    /// cap or the per-refresh limit of new checks.
+    /// cap; a deferral by the per-refresh limit of new checks is reported
+    /// busy too (FR-012), but is routine: `ProbeReport.deferredByLimit`
+    /// names it (design 2026-12-16, amended 2026-12-18).
     case busy
 }
 
@@ -79,11 +81,18 @@ public struct ProbeReport: Equatable, Sendable {
     /// Raw directories that timed out and were not reported since a check
     /// of them last finished (FR-012).
     public var newlyTimedOut: [String] = []
+    /// The raw directories whose `.busy` is a routine deferral by the
+    /// per-refresh limit of new checks rather than a stuck check, so the
+    /// summary line's level ignores them (design 2026-12-16, amended
+    /// 2026-12-18). A spelling counts once, like its result.
+    public var deferredByLimit: Set<String> = []
 
-    public init(results: [String: ProbeResult] = [:], canonical: [String: String] = [:], newlyTimedOut: [String] = []) {
+    public init(results: [String: ProbeResult] = [:], canonical: [String: String] = [:], newlyTimedOut: [String] = [],
+                deferredByLimit: Set<String> = []) {
         self.results = results
         self.canonical = canonical
         self.newlyTimedOut = newlyTimedOut
+        self.deferredByLimit = deferredByLimit
     }
 }
 
@@ -117,9 +126,10 @@ public final class DecisionLogProbe: @unchecked Sendable {
     /// later time-out (spec 045 FR-012).
     public let maximumStuckChecks: Int
     /// At most this many new checks, each on its own thread, start in one
-    /// call; the others are reported busy and checked first on the next
-    /// call, so a long list of working directories cannot start hundreds of
-    /// threads at once (spec 045 FR-012; review finding of 2026-11-13).
+    /// call; the others are reported busy as a routine deferral and checked
+    /// first on the next call, so a long list of working directories cannot
+    /// start hundreds of threads at once (spec 045 FR-012; review finding
+    /// of 2026-11-13; design 2026-12-18: the deferral is no problem).
     public let maximumChecksPerCall: Int
     /// A log is read in full up to this many bytes per check. After a
     /// directory's check times out, its limit drops to a quarter, down to
@@ -244,6 +254,7 @@ public final class DecisionLogProbe: @unchecked Sendable {
                 started.append(raw)
             } else {
                 report.results[raw] = .busy
+                report.deferredByLimit.insert(raw)
                 report.canonical[raw] = lastCanonical[raw]
             }
         }

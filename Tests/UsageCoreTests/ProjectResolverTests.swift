@@ -117,8 +117,54 @@ import Testing
         #expect(resolver.project(forCwd: broken.path) == Project(rootPath: clean(broken)))
         let notes = resolver.drainNotes()
         #expect(notes.count == 2)
-        #expect(notes.first?.hasPrefix("project fallback for \((gone as NSString).standardizingPath): directory not found") == true)
-        #expect(notes.last?.hasPrefix("project fallback for \(clean(broken)): unreadable .git file") == true)
+        #expect(notes.first?.text.hasPrefix("project fallback for \((gone as NSString).standardizingPath): directory not found") == true)
+        // A deleted directory is routine info, an unreadable `.git` file a
+        // warning (design 2026-12-16, amended 2026-12-18).
+        #expect(notes.first?.level == .info)
+        #expect(notes.last?.text.hasPrefix("project fallback for \(clean(broken)): unreadable .git file") == true)
+        #expect(notes.last?.level == .warning)
+        #expect(resolver.drainNotes().isEmpty)
+    }
+
+    /// An empty gitdir pointer is a broken worktree, so its note is a
+    /// warning like the unreadable `.git` file (design 2026-12-18).
+    @Test func emptyGitdirFallsBackWithAWarningNote() throws {
+        let root = try makeTempDirectory("resolver-empty-gitdir")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let dir = root.appendingPathComponent("empty")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try write("gitdir:\n", to: dir.appendingPathComponent(".git"))
+
+        let resolver = ProjectResolver()
+        #expect(resolver.project(forCwd: dir.path) == Project(rootPath: clean(dir)))
+        let notes = resolver.drainNotes()
+        #expect(notes.count == 1)
+        #expect(notes.first?.text.hasPrefix("project fallback for \(clean(dir)): empty gitdir in") == true)
+        #expect(notes.first?.level == .warning)
+        #expect(resolver.drainNotes().isEmpty)
+    }
+
+    /// A search-permission failure hides a directory like an absent one,
+    /// so only a directory the walk could see into is confirmed missing:
+    /// the undeterminable case keeps its warning (design 2026-12-18).
+    @Test func searchPermissionFailureKeepsTheFallbackWarning() throws {
+        let root = try makeTempDirectory("resolver-unsearchable")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let secret = root.appendingPathComponent("secret")
+        try FileManager.default.createDirectory(at: secret, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: secret.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: secret.path) }
+
+        let gone = secret.appendingPathComponent("project").path
+        let resolver = ProjectResolver()
+        #expect(resolver.project(forCwd: gone) == Project(rootPath: (gone as NSString).standardizingPath))
+        let notes = resolver.drainNotes()
+        #expect(notes.count == 1)
+        // The warning names the blocking ancestor, so it is actionable
+        // (design 2026-12-18).
+        #expect(notes.first?.text.hasPrefix("project fallback for \((gone as NSString).standardizingPath): directory not found or no search permission on") == true)
+        #expect(notes.first?.text.contains(secret.path) == true)
+        #expect(notes.first?.level == .warning)
         #expect(resolver.drainNotes().isEmpty)
     }
 

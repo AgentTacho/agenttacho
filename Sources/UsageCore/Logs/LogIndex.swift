@@ -120,7 +120,7 @@ public final class LogIndex {
     }
 
     /// Fallback notes from project resolution since the last call.
-    public func drainProjectNotes() -> [String] {
+    public func drainProjectNotes() -> [ProjectFallbackNote] {
         projects.drainNotes()
     }
 

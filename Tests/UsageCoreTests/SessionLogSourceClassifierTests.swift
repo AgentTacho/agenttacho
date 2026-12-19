@@ -363,8 +363,33 @@ func totalTokens(_ records: [UsageRecord], account: String?) -> Int {
         #expect(summaries.count == 2)
         #expect(summaries.first?.contains("timed out 1, busy 0") == true)
         #expect(summaries.last?.contains("timed out 0, busy 1") == true)
+        // The stuck checks are named, so the busy count decomposes (design
+        // 2026-12-18).
+        #expect(summaries.last?.contains("stuck 1") == true)
         // A summary with a problem is a warning, so it stays in the view.
         #expect(summaries.allSatisfy { $0.contains(" WARN [sessionLogs] ") })
+    }
+
+    /// A deferral by the per-refresh limit is routine: the summary line
+    /// stays info, so a fleet of working directories does not fill the
+    /// problems view (design 2026-12-16, amended 2026-12-18).
+    @Test func limitDeferralsKeepTheSummaryLineInfo() async throws {
+        let probe = DecisionLogProbe(timeout: 0.2, maximumChecksPerCall: 1, canonicalize: { "/canon" + $0 },
+                                     check: { _, _, _, _ in .absent })
+        let s = try ClassifierScenario("classifier-e2e-deferred", probe: probe)
+        try s.installProbeSession()
+        let second = try Fixtures.lines("classifier/probe-session.jsonl").map {
+            $0.replacingOccurrences(of: "probe", with: "second")
+                .replacingOccurrences(of: "/fixture/W", with: "/second-W")
+        }
+        try s.writeSession(second, name: "second.jsonl")
+
+        _ = try await s.collect()
+
+        let summaries = s.logLines().filter { $0.contains("decision logs read") }
+        #expect(summaries.count == 1)
+        #expect(summaries.first?.contains("busy 1") == true)
+        #expect(summaries.first?.contains(" INFO [sessionLogs] ") == true)
     }
 
     /// FR-012: rows already read from a directory that later hangs keep
@@ -463,16 +488,27 @@ final class HangSwitch: @unchecked Sendable {
 /// 2026-11-13 (spec 045 FR-001, FR-005, FR-013).
 @Suite struct ClassifierReviewFindingTests {
     /// FR-013: unreadable logs show in the summary line only when there
-    /// were any, so the usual line is unchanged.
+    /// were any, so the usual line is unchanged. The stuck checks behave
+    /// the same and precede the unreadable count, the line's last segment
+    /// (design 2026-12-18).
     @Test func unreadableLogsAreAppendedOnlyWhenPresent() throws {
         var stats = ClassifierIndexStats()
         stats.logsFound = 1
         let plain = try #require(SessionLogSource.classifierSummaryLine(stats, ClassifierAttributionResult()))
         #expect(!plain.contains("unreadable"))
+        #expect(!plain.contains("stuck"))
         stats.logsFound = 0
         stats.unreadable = 2
         let line = try #require(SessionLogSource.classifierSummaryLine(stats, ClassifierAttributionResult()))
         #expect(line.hasSuffix(", unreadable 2"))
+        stats.unreadable = 0
+        stats.busy = 1
+        stats.stuck = 1
+        let stuck = try #require(SessionLogSource.classifierSummaryLine(stats, ClassifierAttributionResult()))
+        #expect(stuck.hasSuffix(", stuck 1"))
+        stats.unreadable = 3
+        let both = try #require(SessionLogSource.classifierSummaryLine(stats, ClassifierAttributionResult()))
+        #expect(both.hasSuffix(", stuck 1, unreadable 3"))
     }
 
     /// FR-005: a row dated after the refresh does not count until a refresh
