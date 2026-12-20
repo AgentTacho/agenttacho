@@ -197,37 +197,22 @@ struct GeneralSettingsTab: View {
     // The version is on the About tab.
     var body: some View {
         HStack(spacing: 0) {
-            List(selection: pageBinding) {
-                ForEach(GeneralSettingsPage.allCases) { page in
-                    // Monochrome icons, the sidebar tint the HIG offers next
-                    // to the accent color: the tab bar above stays the only
-                    // blue in the window, and the row highlight marks the
-                    // page (walkthrough 2026-10-22). The tint is per row.
-                    Label(page.title, systemImage: page.systemImage)
-                        .listItemTint(.monochrome)
-                        .tag(page)
-                }
-            }
-            .listStyle(.sidebar)
             // The sidebar material belongs to a full-height sidebar at the
             // window edge (HIG "Sidebars"); nested in a tab it made the only
-            // translucent strip of the window (walkthrough 2026-10-22).
-            .scrollContentBackground(.hidden)
-            // A sidebar list follows the system "Sidebar icon size"; at
-            // Large its rows outgrow the 13 pt forms beside it. Medium
-            // keeps the page list at the window's body size.
-            .environment(\.sidebarRowSize, .medium)
-            .frame(width: 170)
+            // translucent strip of the window (walkthrough 2026-10-22), so
+            // the page list sits on the window background.
+            SettingsSidebar(selection: pageSelection)
+                .frame(width: 170)
             Divider()
             pageView(GeneralSettingsPage(stored: storedPage))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    /// A click on empty list space selects nothing; the page stays.
-    private var pageBinding: Binding<GeneralSettingsPage?> {
+    /// The selected page, kept in the defaults (FR-003).
+    private var pageSelection: Binding<GeneralSettingsPage> {
         Binding(get: { GeneralSettingsPage(stored: storedPage) },
-                set: { if let page = $0 { storedPage = page.rawValue } })
+                set: { storedPage = $0.rawValue })
     }
 
     @ViewBuilder
