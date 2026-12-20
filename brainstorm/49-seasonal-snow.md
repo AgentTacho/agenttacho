@@ -1,7 +1,7 @@
 # Brainstorm: Seasonal Easter Eggs (Snow, Santa, New Year)
 
 **Date:** 2026-12-20
-**Status:** active
+**Status:** spec-created (spec 049, merged)
 
 ## Problem Framing
 

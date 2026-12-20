@@ -15,7 +15,7 @@ Last updated: 2026-12-20
 | 46 | 2026-12-12 | severe-window-countdown | active | - | - |
 | 47 | 2026-12-16 | opencode-v2-reader | active | - | [#15](https://github.com/AgentTacho/agenttacho/issues/15) |
 | 48 | 2026-12-17 | subagent-profile-inheritance | active | 048 | - |
-| 49 | 2026-12-20 | seasonal-snow | active | - | - |
+| 49 | 2026-12-20 | seasonal-snow | spec-created | 049 | - |
 | 50 | 2026-12-20 | easter-rabbit | idea | - | - |
 
 ## Open Threads
