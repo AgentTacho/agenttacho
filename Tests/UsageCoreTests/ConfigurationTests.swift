@@ -3291,3 +3291,51 @@ extension AdditionalSessionDirectoryCodingTests {
         #expect(!Configuration.default.showsResetCountdown(for: Self.tokenBased))
     }
 }
+
+/// spec 049 FR-014: the "Seasonal animations" switch, on by default and
+/// written only when it is off.
+@Suite struct SeasonalAnimationsConfigurationTests {
+    private func encodedObject(_ config: Configuration) throws -> [String: Any] {
+        let data = try JSONEncoder().encode(config)
+        return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    @Test func missingKeyReadsAsOn() throws {
+        #expect(try decodeConfig("{}").seasonalAnimations)
+        #expect(Configuration().seasonalAnimations)
+    }
+
+    @Test func offRoundTrips() throws {
+        var config = try decodeConfig(contractExampleJSON)
+        config.seasonalAnimations = false
+        #expect(try encodedObject(config)["seasonalAnimations"] as? Bool == false)
+        let decoded = try JSONDecoder().decode(Configuration.self, from: try JSONEncoder().encode(config))
+        #expect(decoded.seasonalAnimations == false)
+        #expect(decoded == config)
+    }
+
+    @Test func onIsNotWritten() throws {
+        #expect(try encodedObject(Configuration())["seasonalAnimations"] == nil)
+        var config = Configuration()
+        config.seasonalAnimations = false
+        config.seasonalAnimations = true
+        #expect(try encodedObject(config)["seasonalAnimations"] == nil)
+        #expect(config == Configuration())
+        #expect(try decodeConfig(#"{ "seasonalAnimations": true }"#) == Configuration())
+    }
+
+    /// A value that is not a boolean reads as on and does not fail the
+    /// whole configuration.
+    @Test func nonBooleanValueReadsAsOn() throws {
+        #expect(try decodeConfig(#"{ "seasonalAnimations": "no" }"#).seasonalAnimations)
+        #expect(try decodeConfig(#"{ "seasonalAnimations": 0 }"#).seasonalAnimations)
+    }
+
+    /// A presentation switch: turning it off needs no refresh.
+    @Test func switchIsPresentationOnly() throws {
+        let base = Configuration()
+        var off = base
+        off.seasonalAnimations = false
+        #expect(!off.needsRefresh(comparedTo: base))
+    }
+}

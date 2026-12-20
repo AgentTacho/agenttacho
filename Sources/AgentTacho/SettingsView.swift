@@ -287,6 +287,8 @@ private struct AppearanceSettingsPage: View {
                 .pickerStyle(.segmented)
                 Text("Auto follows the system appearance. Settings and the menu bar always do.")
                     .settingsExplanation()
+                Toggle("Seasonal animations", isOn: $draft.seasonalAnimations) // spec 049 FR-014
+                Text("Snow at Christmas and a greeting on New Year's Day in the dropdown.").settingsExplanation()
             }
         }
         .formStyle(.grouped)

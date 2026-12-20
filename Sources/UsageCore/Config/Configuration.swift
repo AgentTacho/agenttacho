@@ -1468,6 +1468,16 @@ public struct Configuration: Codable, Equatable, Sendable {
         get { dropdownThemeValue ?? .auto }
         set { dropdownThemeValue = newValue == .auto ? nil : newValue }
     }
+    /// The stored seasonal switch, nil for on, so on writes no key (spec 049
+    /// FR-014). Read and set through `seasonalAnimations`.
+    private var seasonalAnimationsValue: Bool?
+
+    /// Whether the dropdown shows the seasonal easter eggs (spec 049 FR-014).
+    /// On when absent; setting it on stores nothing.
+    public var seasonalAnimations: Bool {
+        get { seasonalAnimationsValue ?? true }
+        set { seasonalAnimationsValue = newValue ? nil : false }
+    }
 
     public init(version: Int = Configuration.currentVersion,
                 refreshIntervalSeconds: Int = Configuration.defaultRefreshIntervalSeconds,
@@ -1530,6 +1540,7 @@ public struct Configuration: Codable, Equatable, Sendable {
         case adaptiveRefresh
         case displayDirection
         case dropdownThemeValue = "dropdownTheme"
+        case seasonalAnimationsValue = "seasonalAnimations"
     }
 
     public init(from decoder: Decoder) throws {
@@ -1571,6 +1582,8 @@ public struct Configuration: Codable, Equatable, Sendable {
         adaptiveRefresh = Self.decodeAdaptiveRefresh(c, notes: decoder.userInfo[ConfigurationLoadNotes.userInfoKey] as? ConfigurationLoadNotes)
         displayDirection = Self.decodeDisplayDirection(c, notes: decoder.userInfo[ConfigurationLoadNotes.userInfoKey] as? ConfigurationLoadNotes)
         dropdownThemeValue = Self.decodeDropdownTheme(c, notes: decoder.userInfo[ConfigurationLoadNotes.userInfoKey] as? ConfigurationLoadNotes)
+        // A value that is not a boolean reads as on (spec 049 FR-014).
+        seasonalAnimationsValue = (try? c.decodeIfPresent(Bool.self, forKey: .seasonalAnimationsValue)) == false ? false : nil
     }
 
     /// Each entry of `logDirectories` and `codexHomes` leaves one load note
@@ -1978,6 +1991,8 @@ public struct Configuration: Codable, Equatable, Sendable {
         copy.displayDirection = .used
         // The dropdown theme is presentation only (spec 032 FR-003).
         copy.dropdownTheme = .auto
+        // The seasonal switch is presentation only (spec 049 FR-014).
+        copy.seasonalAnimations = true
         for index in copy.accounts.indices {
             copy.accounts[index].icon = ""
             copy.accounts[index].displayName = ""

@@ -41,9 +41,16 @@ let package = Package(
             dependencies: ["UsageCore"],
             path: "Sources/DemoMode"
         ),
+        // Seasonal easter eggs: snow, Santa and the New Year greeting (spec
+        // 049 FR-023, plan "Structure Decision"). One removable module with
+        // no dependencies, linked into every build, not only the demo build.
+        .target(
+            name: "Seasonal",
+            path: "Sources/Seasonal"
+        ),
         .executableTarget(
             name: "AgentTacho",
-            dependencies: ["UsageCore"] + (demoBuild ? ["DemoMode"] : []),
+            dependencies: ["UsageCore", "Seasonal"] + (demoBuild ? ["DemoMode"] : []),
             path: "Sources/AgentTacho",
             swiftSettings: demoBuild ? [.define("AGENTTACHO_DEMO")] : []
         ),
@@ -66,6 +73,11 @@ let package = Package(
             name: "DemoModeTests",
             dependencies: ["DemoMode", "UsageCore"],
             path: "Tests/DemoModeTests"
+        ),
+        .testTarget(
+            name: "SeasonalTests",
+            dependencies: ["Seasonal"],
+            path: "Tests/SeasonalTests"
         ),
     ]
 )

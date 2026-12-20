@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Seasonal
 import SwiftUI
 import UsageCore
 
@@ -38,6 +39,11 @@ struct DropdownView: View {
     /// The space between a band's edge and its content, top and bottom
     /// (spec 028 FR-004).
     private static let bandPadding: CGFloat = 10
+    #if AGENTTACHO_DEMO // the demo build shows seasonal effects only by preview (spec 049 FR-017)
+    private static let isDemoBuild = true
+    #else
+    private static let isDemoBuild = false
+    #endif
 
     var body: some View {
         // The MenuBarExtra window takes its size when it opens and does not
@@ -62,6 +68,7 @@ struct DropdownView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sectionsHeight = $0 }
             }
+            .snowViewport()
             .frame(width: Self.width, height: scrollHeight)
             // The measured height includes the footer band's padding (spec
             // 028 FR-004, FR-007).
@@ -76,6 +83,8 @@ struct DropdownView: View {
         // every part of the dropdown follows it at once (spec 032 FR-006,
         // FR-007, FR-012).
         .background(Color(palette.background))
+        .seasonalOverlay(isOpen: isOpen, enabled: configuration.seasonalAnimations, isDemoBuild: Self.isDemoBuild,
+                         log: { model.log.append(source: "seasonal", message: $0) }) // spec 049 FR-003, FR-017, FR-024
         .environment(\.dropdownColors, colors)
         .environment(\.colorScheme, panelStyle.isDark ? .dark : .light)
         .background(WindowAccessor(window: $panel))
@@ -318,6 +327,7 @@ struct DropdownView: View {
         let showsUnassigned = SectionBands.showsUnassigned(snapshot)
         let stripes = SectionBands.stripes(arrangedCount: entries.count, unassignedShown: showsUnassigned)
         return VStack(alignment: .leading, spacing: 0) {
+            SeasonalGreetingRow() // empty unless the New Year greeting shows (spec 049 FR-011, FR-022)
             // The error lines and "No accounts configured" are not sections:
             // no band, and the first section stays plain (spec 028 Edge
             // Cases, FR-003).
@@ -393,6 +403,7 @@ struct DropdownView: View {
             .padding(.vertical, Self.bandPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(bandFill(style))
+            .snowCatcher(clearance: Self.bandPadding, isActive: style == .tinted) // spec 049 FR-004, FR-005
     }
 
     /// The fill of a band: the panel's foreground color at the style's
@@ -417,6 +428,7 @@ struct DropdownView: View {
             .padding(.bottom, Self.inset)
             .frame(width: Self.width, alignment: .leading)
             .background(bandFill(.footer))
+            .snowCatcher(clearance: sectionsHeight > scrollHeight ? 0 : Self.bandPadding) // scrolled text can sit on the edge (spec 049 FR-004, FR-005)
     }
 
     /// The footer in a fixed order (spec 025 FR-023 to FR-028, spec 026

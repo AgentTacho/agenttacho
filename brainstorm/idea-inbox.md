@@ -1471,3 +1471,39 @@ Suggested next five: pick from the 3-star entries (explicit-group-management mov
 - **Summary**: Three suites in LogIndexTests.swift now carry near-identical fixture helpers (record, write, append, scan, account, shape builders), each self-contained by convention. A shared extension would serve all of them when the fixture format changes.
 
 > The duplication is the file's established pattern; consolidating is a standalone refactor with no behavior change.
+
+### pile-redraw-only-on-change
+
+- **Source**: deep-review
+- **Date**: 2026-12-20
+- **Reference**: 049-seasonal-snow
+- **Summary**: Every active snow catcher runs its own 10 fps timeline and canvas while snow falls, scrolled-out ones included, and redraws its pile whether or not it changed. A per-pile version counter, or pausing piles outside the viewport, would bound the cost in long dropdowns.
+
+> SC-004 (under 10% of a core, smooth scrolling) is measured by hand; the cost grows with the number of rows.
+
+### santa-artwork-failure-log
+
+- **Source**: deep-review
+- **Date**: 2026-12-20
+- **Reference**: 049-seasonal-snow
+- **Summary**: A failed decode of the Santa gallop frames or the fallback leaves no trace in the diagnostics log; one log line on a Santa opening would surface a broken regenerated artwork file.
+
+> FR-010 wants the sleigh skipped silently for the user, but a broken artwork file would only be noticed on Dec 24 to 26.
+
+### seasonal-state-single-owner
+
+- **Source**: deep-review
+- **Date**: 2026-12-20
+- **Reference**: 049-seasonal-snow
+- **Summary**: SeasonalController and SeasonalScene each keep effect, reducedMotion and openedAt, and the log closure is injected by overwriting a property of the shared singleton on every opening. One owner and a log passed into opened(...) would be simpler.
+
+> The duplicated state can drift; not a bug today.
+
+### greeting-row-first-frame-resize
+
+- **Source**: deep-review
+- **Date**: 2026-12-20
+- **Reference**: 049-seasonal-snow
+- **Summary**: The opening's decision, and with it the New Year greeting row, is taken when the panel becomes key, after it was ordered front with its previous layout, so a greeting opening may grow the panel by 28 pt in its first frame.
+
+> FR-022 says the dropdown never resizes while open; check by hand with the newyear preview and either accept it or soften FR-022 to "after the first frame".

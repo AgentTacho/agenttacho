@@ -1,3 +1,4 @@
+import Seasonal
 import SwiftUI
 import UsageCore
 
@@ -19,6 +20,7 @@ struct RowBarView: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.secondary.opacity(0.25))
                     .frame(width: width, height: Self.trackHeight)
+                    .snowCatcher(clearance: (Self.height - Self.trackHeight) / 2) // the track's top inset (spec 049 FR-004, FR-005)
                 Capsule().fill(bar.tone.color)
                     .frame(width: width * bar.fill, height: Self.trackHeight)
                 if let tick = bar.tick {

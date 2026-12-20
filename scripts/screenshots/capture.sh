@@ -265,8 +265,11 @@ center() {
 # -showsMemberTables NO: the harnesses crop shows the group's tables with the
 # "Show accounts" button but never member tables a walkthrough left open; the
 # argument domain overrides the stored choice (spec 026 FR-018, research R8).
+# -seasonalPreview off: no shot shows snow, Santa or the New Year greeting,
+# whatever the date or a value a tester left in the demo app's defaults
+# (spec 049 FR-018).
 launch_demo() {
-    open -n "$DEMO_APP" --args -AppleLanguages "(en)" -AppleLocale en_US -demoScenario default -showsMemberTables NO "$@"
+    open -n "$DEMO_APP" --args -AppleLanguages "(en)" -AppleLocale en_US -demoScenario default -showsMemberTables NO -seasonalPreview off "$@"
 }
 
 # --- preflight (FR-018): nothing changes before it passes ---------------------

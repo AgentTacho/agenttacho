@@ -274,8 +274,10 @@ test_screenshots_writes_the_18_files_and_restores_the_appearance() {
     assert_contains "$(cat "$CALL_LOG")" "make app-demo"
     # The details crop never shows member tables a walkthrough left open:
     # the argument domain overrides the stored "Show accounts" choice
-    # (spec 026 FR-018, research R8).
-    assert_contains "$(cat "$CALL_LOG")" "-AppleLanguages (en) -AppleLocale en_US -demoScenario default -showsMemberTables NO -demoRenderBar"
+    # (spec 026 FR-018, research R8). The seasonal preview is forced off, so
+    # no shot shows snow or a greeting whatever a tester left in the demo
+    # app's defaults (spec 049 FR-018).
+    assert_contains "$(cat "$CALL_LOG")" "-AppleLanguages (en) -AppleLocale en_US -demoScenario default -showsMemberTables NO -seasonalPreview off -demoRenderBar"
     assert_contains "$(cat "$CALL_LOG")" "osascript -e tell application \"System Events\" to tell appearance preferences to set dark mode to true"
     # No screen region is ever captured, only windows. The budget row is
     # scrolled into view and cut from a fresh window image, without a
