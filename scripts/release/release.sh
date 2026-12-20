@@ -6,8 +6,8 @@
 #
 # Steps: preflight, build, DMG, notarization (Developer ID with a notary
 # profile), release notes and release-info.json, draft GitHub release, uploads,
-# publish, site deploy (latest release of the official repository only),
-# cask update. Replacing the assets of a published release
+# publish, site fallback pull request and site deploy (latest release of the
+# official repository only), cask update. Replacing the assets of a published release
 # (REPLACE=1) switches it back to a draft first and publishes it again only
 # after every upload succeeded, so users never see a release with a missing
 # or mismatched asset; every publish marks the release as latest exactly when
@@ -22,7 +22,8 @@
 # notarization profile, spec 023 FR-015), REPLACE,
 # TAP_REPO, GH_REPO, SITE_REPO. For tests: RELEASE_ROOT (repository to release,
 # default the one containing this script) and BUILD_APP_SH, MAKE_DMG_SH,
-# NOTARIZE_SH, UPDATE_CASK_SH (helper scripts, default the sibling scripts).
+# NOTARIZE_SH, UPDATE_CASK_SH, UPDATE_SITE_SH (helper scripts, default the
+# sibling scripts).
 
 set -euo pipefail
 
@@ -47,6 +48,7 @@ BUILD_APP_SH="${BUILD_APP_SH:-$SCRIPT_DIR/build-app.sh}"
 MAKE_DMG_SH="${MAKE_DMG_SH:-$SCRIPT_DIR/make-dmg.sh}"
 NOTARIZE_SH="${NOTARIZE_SH:-$SCRIPT_DIR/notarize.sh}"
 UPDATE_CASK_SH="${UPDATE_CASK_SH:-$SCRIPT_DIR/update-cask.sh}"
+UPDATE_SITE_SH="${UPDATE_SITE_SH:-$SCRIPT_DIR/update-site-fallback.sh}"
 export GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0
 
 if [ "$dry_run" = "true" ]; then
@@ -202,13 +204,26 @@ phase="published"
 log release "published $tag"
 
 # The site shows the latest release, so a latest release of the official
-# repository starts its deploy; a failure only warns and never fails the
-# release (spec 023 FR-018, contracts/release-and-tap.md).
+# repository points the site's download fallback at it through a pull request
+# that is merged once the site's checks pass (HOWTO_RELEASE Step 6); the
+# merge's push to the site's main starts the deploy. When nothing was merged
+# (fallback already current, pull request left open, or a failure), the
+# deploy is started directly. Neither step ever fails the release (spec 023
+# FR-018, contracts/release-and-tap.md).
 if [ "$latest_flag" = "--latest" ] && [ "$GH_REPO" = "$OFFICIAL_GH_REPO" ]; then
-    if deploy_err="$(gh workflow run deploy.yml -R "$SITE_REPO" </dev/null 2>&1 >/dev/null)"; then
-        log release "started site deploy in $SITE_REPO"
-    else
-        log release "warning: $(with_reason "could not start the site deploy" "$deploy_err"); start it with: gh workflow run deploy.yml -R $SITE_REPO"
+    site_status=0
+    SITE_REPO="$SITE_REPO" bash "$UPDATE_SITE_SH" "$short_version" </dev/null || site_status=$?
+    case "$site_status" in
+        0) log release "site fallback set to $short_version; the merge starts the site deploy" ;;
+        3 | 4) ;;
+        *) log release "warning: could not update the site fallback; set it by hand (HOWTO_RELEASE Step 6) or run: scripts/release/update-site-fallback.sh $short_version" ;;
+    esac
+    if [ "$site_status" != 0 ]; then
+        if deploy_err="$(gh workflow run deploy.yml -R "$SITE_REPO" </dev/null 2>&1 >/dev/null)"; then
+            log release "started site deploy in $SITE_REPO"
+        else
+            log release "warning: $(with_reason "could not start the site deploy" "$deploy_err"); start it with: gh workflow run deploy.yml -R $SITE_REPO"
+        fi
     fi
 fi
 

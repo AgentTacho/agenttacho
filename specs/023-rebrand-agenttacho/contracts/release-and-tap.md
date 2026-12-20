@@ -30,6 +30,8 @@ Spec FR-013 to FR-019. Extends `specs/005-macos-distribution/contracts/` and `sp
 2. **New**: if the release is marked latest and `GH_REPO` equals the default, run `gh workflow run deploy.yml -R "$SITE_REPO"`. Success: `release: started site deploy in <SITE_REPO>`. Failure: `release: warning: could not start the site deploy (<reason>); start it with: gh workflow run deploy.yml -R <SITE_REPO>`, and continue. Not latest or overridden `GH_REPO`: no call, no output.
 3. Cask update (`update-cask.sh`), unchanged in its checks.
 
+Amended after release 0.15.0 (HOWTO_RELEASE Step 6): before step 2, `update-site-fallback.sh` points the site's `release-fallback.json` at the release through a pull request merged once the site's checks pass. When it merged (exit 0), the merge's push deploys the site and step 2 is skipped (`release: site fallback set to X.Y.Z; the merge starts the site deploy`); otherwise step 2 runs as described. A failure prints `release: warning: could not update the site fallback; ...` and never fails the release.
+
 The exit status is decided only by the existing steps; step 2 never fails the release.
 
 ## Tap commit (`update-cask.sh`)

@@ -62,7 +62,7 @@ Leave the AstroWind plumbing (`src/utils/`, `vendor/`, `src/components/` outside
 
 - `deploy.yml` runs on every push to `main`, on pull requests (check and build only), daily at 05:17 UTC, and on `gh workflow run deploy.yml -R AgentTacho/agenttacho.github.io`.
 - The Pages upload and the deploy job run only while the repository variable `SITE_LIVE` is `true`. Setting it is the maintainer's decision: `gh variable set SITE_LIVE -b true -R AgentTacho/agenttacho.github.io`. The site goes live only with real screenshots in place.
-- `make release` in the app repository starts `deploy.yml` after it published the latest release (`SITE_REPO` in the Makefile), so the download button follows a release within minutes. The daily run is a safety net: GitHub disables scheduled workflows in a public repository after 60 days without a commit; re-enable it under Actions when it shows as disabled.
+- `make release` in the app repository updates `src/data/release-fallback.json` for the latest release through a `release-fallback-X.Y.Z` pull request, which it merges once the checks pass; the merge's push to `main` deploys the site. When nothing was merged it starts `deploy.yml` directly (`SITE_REPO` in the Makefile). Either way the download button follows a release within minutes. The daily run is a safety net: GitHub disables scheduled workflows in a public repository after 60 days without a commit; re-enable it under Actions when it shows as disabled.
 - After each release, set `src/data/release-fallback.json` to the new version and DMG name, so a build that cannot reach the API still names a file that exists.
 
 ## Domains
