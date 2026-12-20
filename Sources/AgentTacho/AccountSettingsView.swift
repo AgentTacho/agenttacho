@@ -204,8 +204,7 @@ struct SubscriptionEditor: View {
                     .frame(width: 320)
             }
             Text(AccountDirectoryText.subscriptionCaption)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .settingsExplanation()
             Toggle("Show in menu bar", isOn: $settings.shownInBar)
             TimeFormatPicker(format: $timeFormat)
         }
@@ -236,16 +235,14 @@ struct CodexSubscriptionEditor: View {
                     .frame(width: 320)
             }
             Text(AccountDirectoryText.codexSubscriptionCaption)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .settingsExplanation()
             Toggle("Show in menu bar", isOn: $settings.shownInBar)
             // spec 007 FR-016, FR-019.
             Toggle("Live limits from the usage service", isOn: $settings.liveLimits)
             Text(settings.liveLimits
                  ? "Reads the Codex sign-in in this Codex home (never changes it) and asks the ChatGPT usage service for the plan's current limits, including usage from other devices. When that fails, the last limits Codex recorded on this Mac are shown."
                  : "Uses only the last limits Codex recorded on this Mac. The Codex sign-in is not read and the usage service is not contacted.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .settingsExplanation()
                 .fixedSize(horizontal: false, vertical: true)
             TimeFormatPicker(format: $timeFormat)
         }
@@ -300,8 +297,7 @@ struct TokenBasedEditor: View {
                     .optionalHelp(toggle.help)
                 DisabledReason(text: toggle.help)
                 Text("The share is this account's spend as a percent of the group budget. Thresholds and notifications belong to the budget group.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .settingsExplanation()
             }
         }
         // The optional session directory, read for session files only; a
@@ -311,8 +307,7 @@ struct TokenBasedEditor: View {
         Section(AccountDirectoryText.usageSourceSection) {
             if settings.harness == .openCode {
                 Text(AccountDirectoryText.tokenBasedCaption(for: .openCode))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .settingsExplanation()
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 LabeledContent(AccountDirectoryText.tokenBasedLabel(for: settings.harness)) {
@@ -321,8 +316,7 @@ struct TokenBasedEditor: View {
                         .frame(width: 320)
                 }
                 Text(AccountDirectoryText.tokenBasedCaption(for: settings.harness))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .settingsExplanation()
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -439,8 +433,7 @@ struct OwnBudgetFields: View {
             .disabled(!form.valueAsEnabled)
             .optionalHelp(form.valueAsHelp)
             Text(OwnBudgetForm.valueAsCaption)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .settingsExplanation()
                 .fixedSize(horizontal: false, vertical: true)
             // Percent is disabled without an amount; a stored Percent stays
             // selected, disabled, and the help says the headline follows
@@ -471,8 +464,7 @@ struct DisabledReason: View {
     var body: some View {
         if let text {
             Text(text)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .settingsExplanation()
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -684,8 +676,7 @@ struct NewAccountSheet: View {
                                 .labelsHidden()
                         }
                         Text("Shows the plan limits (such as 5-hour and weekly windows, depending on the plan) and the tokens used through the plan.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .settingsExplanation()
                     }
                 }
                 if kind == .tokenBased {
@@ -705,8 +696,7 @@ struct NewAccountSheet: View {
                                     .labelsHidden()
                             }
                             Text(AccountDirectoryText.tokenBasedCaption(for: .claudeCode))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .settingsExplanation()
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         // The same controls as the account editor; notes 1, 2 and
@@ -732,8 +722,7 @@ struct NewAccountSheet: View {
                                             placeholder: OwnBudgetForm.amountPlaceholder, error: newOwnBudget.amountError)
                         }
                         Text(OwnBudgetForm.newAccountCaption(ownBudget: budgetChoice == Self.ownBudgetTag ? newOwnBudget : nil))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .settingsExplanation()
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -861,8 +850,7 @@ struct GroupSettingsView: View {
                         .disabled(selectedGroup == nil)
                 }
                 Text("Add and remove groups here. A group stays when its last account leaves; membership is set in each account's Budget picker.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .settingsExplanation()
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(minWidth: 220, maxWidth: 280)
@@ -930,8 +918,7 @@ struct RemoveGroupSheet: View {
                     }
                 }
                 Text(destinationNote)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .settingsExplanation()
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
@@ -1201,7 +1188,7 @@ struct ConditionControls: View {
 
 /// The notes of a "Which sessions count" or "Session matching (advanced)"
 /// section, inside the group below its controls as System Settings shows
-/// explanations: caption size, secondary color, leading aligned; warnings
+/// explanations: callout size, secondary color, leading aligned; warnings
 /// with their warning symbol (spec 038 FR-013, FR-018). Empty when there is
 /// nothing to say.
 struct SectionNotes: View {
@@ -1218,8 +1205,7 @@ struct SectionNotes: View {
                     }
                 }
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .settingsExplanation()
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)

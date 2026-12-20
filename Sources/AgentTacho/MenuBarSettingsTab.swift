@@ -230,8 +230,7 @@ struct MenuBarSettingsTab: View {
                 .disabled(!ArrangementEditor.canMoveDown(draft, row: selected))
             }
             Text("Drag to reorder. Members stay inside their group. The dropdown uses the same order.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .settingsExplanation()
         }
     }
 }

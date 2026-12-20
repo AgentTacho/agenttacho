@@ -252,8 +252,7 @@ private struct RefreshSettingsPage: View {
                 // Spec 016 FR-001: on by default, directly below the interval.
                 Toggle("Adapt refresh", isOn: $draft.adaptiveRefresh)
                 Text("Refresh when the menu opens; check plan limits less often while no agent runs, while you are away or while the Mac saves power (still at least every 30 minutes).")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .settingsExplanation()
             }
         }
         .formStyle(.grouped)
@@ -275,8 +274,7 @@ private struct AppearanceSettingsPage: View {
                 }
                 .pickerStyle(.segmented)
                 Text("Remaining counts down from 100% as you use a limit or budget. Thresholds and notifications follow.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .settingsExplanation()
                 // The dropdown's theme only; Settings and the menu bar keep
                 // following the system. Applied through the draft, so an
                 // open dropdown switches without a save (spec 032 FR-002,
@@ -288,8 +286,7 @@ private struct AppearanceSettingsPage: View {
                 }
                 .pickerStyle(.segmented)
                 Text("Auto follows the system appearance. Settings and the menu bar always do.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .settingsExplanation()
             }
         }
         .formStyle(.grouped)
@@ -320,8 +317,7 @@ private struct WeeklyWindowSettingsPage: View {
                 // (walkthrough 2026-10-22); the monthly sentence stays
                 // visible regardless of group periods (spec 003 FR-020).
                 Text("The week that weekly budgets and the token details in the dropdown (per subscription account, and for usage that matches no account) count over. Aligned with a subscription account, it ends at that account's 7-day reset; the fallback applies until a reset has been fetched. Monthly budgets always run from the 1st to the end of the month.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .settingsExplanation()
             }
         }
         .formStyle(.grouped)
@@ -367,8 +363,7 @@ private struct SourcesSettingsPage: View {
                                  directories: $draft.openCodeDirectories)
             Section(AccountDirectoryText.sourcesAccountsSection) {
                 Text(AccountDirectoryText.sourcesAccountsCaption)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .settingsExplanation()
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -417,8 +412,7 @@ struct DirectoryListSection: View {
     var body: some View {
         Section(title) {
             Text(caption)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .settingsExplanation()
             VStack(alignment: .leading, spacing: 4) {
                 List(selection: $selection) {
                     ForEach(Array(directories.enumerated()), id: \.offset) { index, dir in
@@ -561,8 +555,7 @@ struct EnterPathSheet: View {
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
             Text(AccountDirectoryText.enterPathCaption)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .settingsExplanation()
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -616,8 +609,7 @@ struct PriceSettingsTab: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top) {
                 Text("USD per million tokens. Imported prices replace built-in ones; manual overrides win over both. Add a model to price one that is reported as unpriced.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .settingsExplanation()
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 importMenu
@@ -858,8 +850,7 @@ struct IconField: View {
             IconPickerSheet(selection: selection)
         }
         Text("Shown in the menu bar and the dropdown. Several entries may share an icon.")
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .settingsExplanation()
     }
 }
 
@@ -894,8 +885,7 @@ struct ThresholdsEditor: View {
                 Text(further)
             }
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        .settingsExplanation()
     }
 
     /// A stored value that no entry in the direction can produce: 0 or
