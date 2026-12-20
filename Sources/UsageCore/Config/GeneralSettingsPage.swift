@@ -35,15 +35,52 @@ public enum GeneralSettingsPage: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The system symbol of the sidebar entry (spec 034 clarification 3).
+    /// The system symbol of the sidebar entry (spec 034 clarification 3),
+    /// filled where a filled variant exists so it reads in white on the
+    /// page's badge (settings sidebar badges design 2026-12-20).
     public var systemImage: String {
         switch self {
         case .refresh: return "arrow.clockwise"
-        case .appearance: return "paintbrush"
+        case .appearance: return "paintbrush.fill"
         case .weeklyWindow: return "calendar"
-        case .notifications: return "bell"
-        case .sources: return "folder"
+        case .notifications: return "bell.fill"
+        case .sources: return "folder.fill"
         case .startup: return "power"
         }
     }
+
+    /// The color of the entry's badge (settings sidebar badges design
+    /// 2026-12-20). No page is blue: the tab bar above stays the only blue
+    /// in the Settings window.
+    public var badgeTint: SidebarBadgeTint {
+        switch self {
+        case .appearance: return .purple
+        case .weeklyWindow: return .orange
+        case .notifications: return .red
+        case .refresh: return .green
+        case .sources: return .teal
+        case .startup: return .gray
+        }
+    }
+
+    /// The page `step` places away in sidebar order, kept at the first and
+    /// last page: the arrow keys move the selection and stop at the ends
+    /// (settings sidebar badges design 2026-12-20).
+    public func neighbor(_ step: Int) -> GeneralSettingsPage {
+        let pages = Self.allCases
+        let index = pages.firstIndex(of: self)! + step
+        return pages[min(max(index, pages.startIndex), pages.endIndex - 1)]
+    }
+}
+
+/// The badge colors of the General tab's sidebar, named rather than given
+/// as SwiftUI colors so UsageCore stays free of SwiftUI; the app maps each
+/// to a system color (settings sidebar badges design 2026-12-20).
+public enum SidebarBadgeTint: String, CaseIterable, Sendable {
+    case purple
+    case orange
+    case red
+    case green
+    case teal
+    case gray
 }

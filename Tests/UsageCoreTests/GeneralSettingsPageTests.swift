@@ -11,7 +11,23 @@ import Testing
 
     @Test func systemImages() {
         #expect(GeneralSettingsPage.allCases.map(\.systemImage)
-                == ["paintbrush", "calendar", "bell", "arrow.clockwise", "folder", "power"])
+                == ["paintbrush.fill", "calendar", "bell.fill", "arrow.clockwise", "folder.fill", "power"])
+    }
+
+    /// Settings sidebar badges design 2026-12-20: one tint per page, no blue.
+    @Test func badgeTints() {
+        #expect(GeneralSettingsPage.allCases.map(\.badgeTint)
+                == [.purple, .orange, .red, .green, .teal, .gray])
+    }
+
+    @Test func neighborMovesInSidebarOrder() {
+        #expect(GeneralSettingsPage.appearance.neighbor(1) == .weeklyWindow)
+        #expect(GeneralSettingsPage.sources.neighbor(-1) == .refresh)
+    }
+
+    @Test func neighborStaysAtTheEnds() {
+        #expect(GeneralSettingsPage.appearance.neighbor(-1) == .appearance)
+        #expect(GeneralSettingsPage.startup.neighbor(1) == .startup)
     }
 
     @Test func rawValuesAndIds() {
