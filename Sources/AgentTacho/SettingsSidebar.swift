@@ -8,11 +8,13 @@ import UsageCore
 ///
 /// It is not a `List`: macOS draws a list's selection in the accent color,
 /// and the gray highlight keeps the tab bar above the only blue in the
-/// window. Its rows are buttons, so a click selects; with the list focused,
-/// the up and down arrows move the selection and stop at the ends, and
-/// VoiceOver reads the selected row as selected.
+/// window. Its rows are buttons, so a click selects and focuses the list;
+/// with the list focused, the up and down arrows move the selection and stop
+/// at the ends. The focus ring is off, so focus shows as a stronger gray on the
+/// selected row, as a sidebar list shows it with a stronger selection color.
 struct SettingsSidebar: View {
     @Binding var selection: GeneralSettingsPage
+    @FocusState private var focused: Bool
 
     var body: some View {
         ScrollView {
@@ -25,6 +27,7 @@ struct SettingsSidebar: View {
             .padding(.top, 8)
         }
         .focusable()
+        .focused($focused)
         .focusEffectDisabled()
         .onKeyPress(.upArrow) { move(-1) }
         .onKeyPress(.downArrow) { move(1) }
@@ -47,7 +50,8 @@ struct SettingsSidebar: View {
             .background {
                 if selection == page {
                     RoundedRectangle(cornerRadius: 6)
-                        .fill(Color(nsColor: .unemphasizedSelectedContentBackgroundColor))
+                        .fill(focused ? Color(nsColor: .tertiaryLabelColor)
+                                      : Color(nsColor: .unemphasizedSelectedContentBackgroundColor))
                 }
             }
         }
