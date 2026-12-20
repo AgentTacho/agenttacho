@@ -1,6 +1,6 @@
 # Brainstorm Overview
 
-Last updated: 2026-12-16
+Last updated: 2026-12-20
 
 ## Sessions
 
@@ -14,6 +14,9 @@ Last updated: 2026-12-16
 | 45 | 2026-11-12 | claude-automode-classifier-usage | active | - | - |
 | 46 | 2026-12-12 | severe-window-countdown | active | - | - |
 | 47 | 2026-12-16 | opencode-v2-reader | active | - | [#15](https://github.com/AgentTacho/agenttacho/issues/15) |
+| 48 | 2026-12-17 | subagent-profile-inheritance | active | 048 | - |
+| 49 | 2026-12-20 | seasonal-snow | active | - | - |
+| 50 | 2026-12-20 | easter-rabbit | idea | - | - |
 
 ## Open Threads
 - Native form of each footer part in the NSMenu (status row, update line, source error lines) (from #36)
@@ -44,6 +47,14 @@ Last updated: 2026-12-16
 - Meaning of `model.variant`, `native` and `idle` messages for usage (from #47)
 - Account mapping and prices for the `opencode` and `enmaas` providers: here or in account matching (spec 037) (from #47)
 - Whether Settings suggests the aprofile wildcard path when it finds profile databases (from #47)
+- Release by about Dec 23 for Christmas 2026, and what is cut if that is tight (from #49)
+- Snow catcher list, pile cap, flake count, fall speed and frame rate cap (from #49)
+- Snow piles while the dropdown resizes (from #49)
+- Seasonal effects in website shots, and the Settings shot for the new toggle (from #49)
+- Hidden test mode key name and values; toggle off while the dropdown is open (from #49)
+- New Year greeting wording and localization (from #49)
+- Recording the Constitution II exception for the Seasonal module (from #49)
+- What the rabbit does with found eggs, clickable eggs, hop frames, and whether #36 lands first (from #50)
 
 ## Parked Ideas
 - Translucent dropdown (#35)
