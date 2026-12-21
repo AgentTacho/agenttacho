@@ -68,12 +68,14 @@ noninteractive git push -q --force origin "$branch" 2>"$err" ||
     die "$(with_reason "cannot push $branch to site repository: $site_url" "$(cat "$err")")"
 
 pr_url="$(noninteractive gh pr list -R "$SITE_REPO" --head "$branch" --state open --json url -q '.[].url' 2>"$err" | head -1 || true)"
-if [ -z "$pr_url" ]; then
+if [ -n "$pr_url" ]; then
+    log site "reusing $pr_url"
+else
     body="Points the download button's fallback at AgentTacho $version ($(dmg_filename "$version")), HOWTO_RELEASE Step 6. Opened by \`make release\`, which merges it once the site's checks pass."
     pr_url="$(noninteractive gh pr create -R "$SITE_REPO" --base main --head "$branch" --title "$title" --body "$body" 2>"$err" | tail -1)" ||
         die "$(with_reason "cannot open the fallback pull request in $SITE_REPO" "$(cat "$err")")"
+    log site "opened $pr_url"
 fi
-log site "opened $pr_url"
 
 # Older fallback pull requests would point the site back at an older release.
 superseded="$(noninteractive gh pr list -R "$SITE_REPO" --state open --json number,headRefName \

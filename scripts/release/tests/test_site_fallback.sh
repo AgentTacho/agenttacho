@@ -69,6 +69,7 @@ test_site_fallback_pr_is_merged_once_checks_pass() {
     stub_site_gh
     assert_status 0 run_site 0.3.0
     assert_eq '{ "version": "0.3.0", "dmg": "AgentTacho-0.3.0.dmg" }' "$(site_file_on release-fallback-0.3.0)"
+    assert_contains "$(cat "$LAST_OUT")" "site: opened $PR_URL"
     assert_eq "chore: release fallback 0.3.0" "$(git --git-dir="$TEST_TMP/site.git" log -1 --format=%s release-fallback-0.3.0)"
     assert_contains "$(cat "$CALL_LOG")" "gh pr create -R example/site --base main --head release-fallback-0.3.0 --title chore: release fallback 0.3.0"
     assert_contains "$(cat "$CALL_LOG")" "gh pr merge $PR_URL -R example/site --squash --delete-branch"
@@ -130,6 +131,8 @@ test_site_fallback_reuses_an_open_pr_for_the_branch() {
     stub_site_gh
     GH_PR_EXISTING="$PR_URL" assert_status 0 run_site 0.3.0
     assert_not_contains "$(cat "$CALL_LOG")" "gh pr create"
+    assert_contains "$(cat "$LAST_OUT")" "site: reusing $PR_URL"
+    assert_not_contains "$(cat "$LAST_OUT")" "site: opened"
     assert_contains "$(cat "$CALL_LOG")" "gh pr merge $PR_URL"
 }
 
