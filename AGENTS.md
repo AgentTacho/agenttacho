@@ -74,7 +74,7 @@ The landing page `https://agenttacho.dev` is generated from this repository: nin
 6. **Website copy.** In the site checkout edit the data files for the existing cards, the comparison and the privacy section; new cards land only as a pair, together with their shots and the card count in `tests/page.test.ts`, and their entries leave the candidates list (file map in `docs/website.md`), and regenerate the social card when the menu bar shot changed. Then run the site's check, build and tests (`npm test` needs the build). Fix and rerun until all pass, at most three rounds; after that stop and report what still fails.
 7. **Pull requests.** Open the site pull request, link it from the app pull request, and merge both before the release that ships the feature. Never push to the site's `main` directly.
 
-After a release: set the site's fallback release to the new version in a site pull request ([HOWTO_RELEASE.md](HOWTO_RELEASE.md), Step 6). `make release` already starts the site deploy.
+After a release: check that `make release` merged the site's fallback pull request (its `site:` lines, [HOWTO_RELEASE.md](HOWTO_RELEASE.md) Step 6); when it left the pull request open, merge it once its checks pass.
 
 **Plan section template** (`plan.md`):
 

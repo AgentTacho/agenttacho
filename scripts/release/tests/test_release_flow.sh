@@ -36,6 +36,11 @@ EOF
 echo "cask \$*" >>"$CALL_LOG"
 exit \${CASK_STATUS:-0}
 EOF
+    # SITE_STATUS: 0 merged, 3 already current, 4 left open, 1 failed.
+    cat >"$TEST_TMP/helpers/update-site-fallback.sh" <<EOF
+echo "site \$* SITE_REPO=\$SITE_REPO" >>"$CALL_LOG"
+exit \${SITE_STATUS:-0}
+EOF
 }
 
 # stub_xcrun: `notarytool history` succeeds when NOTARY_OK=1, fails with
@@ -67,6 +72,7 @@ run_release() {
         MAKE_DMG_SH="$TEST_TMP/helpers/make-dmg.sh" \
         NOTARIZE_SH="$TEST_TMP/helpers/notarize.sh" \
         UPDATE_CASK_SH="$update_cask" \
+        UPDATE_SITE_SH="$TEST_TMP/helpers/update-site-fallback.sh" \
         bash "$RELEASE_DIR/release.sh" "$@" </dev/null
 }
 
@@ -589,7 +595,8 @@ test_dry_run_with_expired_developer_id_falls_back_with_a_warning() {
     assert_contains "$(cat "$CALL_LOG")" "build SIGN_IDENTITY=$SELF_SIGNED_HASH DISTRIBUTION=1"
 }
 
-# --- release title and site deploy (spec 023 FR-014, FR-018) ----------------
+# --- release title, site fallback and site deploy (spec 023 FR-014, FR-018;
+# HOWTO_RELEASE Step 6) -------------------------------------------------------
 
 test_release_is_titled_agenttacho() {
     prepare
@@ -599,22 +606,55 @@ test_release_is_titled_agenttacho() {
     assert_contains "$(cat "$LAST_OUT")" "release: done: AgentTacho 0.2.0"
 }
 
-test_latest_release_starts_the_site_deploy_before_the_cask() {
+test_latest_release_merges_the_site_fallback_before_the_cask() {
     prepare
     GH_REPO="AgentTacho/agenttacho"
     tag_and_push v0.2.0
     assert_status 0 run_release
-    assert_before "gh release edit v0.2.0 -R AgentTacho/agenttacho --draft=false" "gh workflow run deploy.yml -R AgentTacho/agenttacho.github.io"
+    assert_before "gh release edit v0.2.0 -R AgentTacho/agenttacho --draft=false" "site 0.2.0 SITE_REPO=AgentTacho/agenttacho.github.io"
+    assert_before "site 0.2.0" "cask 0.2.0"
+    # The merge's push to the site's main starts the deploy.
+    assert_not_contains "$(cat "$CALL_LOG")" "gh workflow run"
+    assert_contains "$(cat "$LAST_OUT")" "release: site fallback set to 0.2.0; the merge starts the site deploy"
+}
+
+test_current_site_fallback_starts_the_site_deploy_before_the_cask() {
+    prepare
+    GH_REPO="AgentTacho/agenttacho"
+    tag_and_push v0.2.0
+    SITE_STATUS=3 assert_status 0 run_release
+    assert_before "site 0.2.0" "gh workflow run deploy.yml -R AgentTacho/agenttacho.github.io"
     assert_before "gh workflow run deploy.yml" "cask 0.2.0"
     assert_eq "1" "$(grep -c 'gh workflow run' "$CALL_LOG")"
     assert_contains "$(cat "$LAST_OUT")" "release: started site deploy in AgentTacho/agenttacho.github.io"
+}
+
+test_open_site_fallback_pr_still_starts_the_site_deploy() {
+    prepare
+    GH_REPO="AgentTacho/agenttacho"
+    tag_and_push v0.2.0
+    SITE_STATUS=4 assert_status 0 run_release
+    assert_contains "$(cat "$CALL_LOG")" "gh workflow run deploy.yml -R AgentTacho/agenttacho.github.io"
+    assert_contains "$(cat "$LAST_OUT")" "release: started site deploy in AgentTacho/agenttacho.github.io"
+    assert_contains "$(cat "$CALL_LOG")" "cask 0.2.0"
+}
+
+test_failed_site_fallback_warns_and_still_releases() {
+    prepare
+    GH_REPO="AgentTacho/agenttacho"
+    tag_and_push v0.2.0
+    SITE_STATUS=1 assert_status 0 run_release
+    assert_contains "$(cat "$LAST_OUT")" "release: warning: could not update the site fallback; set it by hand (HOWTO_RELEASE Step 6) or run: scripts/release/update-site-fallback.sh 0.2.0"
+    assert_contains "$(cat "$CALL_LOG")" "gh workflow run deploy.yml -R AgentTacho/agenttacho.github.io"
+    assert_contains "$(cat "$CALL_LOG")" "cask 0.2.0"
 }
 
 test_site_deploy_goes_to_the_configured_site_repository() {
     prepare
     GH_REPO="AgentTacho/agenttacho"
     tag_and_push v0.2.0
-    SITE_REPO="example/site" assert_status 0 run_release
+    SITE_STATUS=3 SITE_REPO="example/site" assert_status 0 run_release
+    assert_contains "$(cat "$CALL_LOG")" "site 0.2.0 SITE_REPO=example/site"
     assert_contains "$(cat "$CALL_LOG")" "gh workflow run deploy.yml -R example/site"
     assert_contains "$(cat "$LAST_OUT")" "release: started site deploy in example/site"
 }
@@ -625,6 +665,7 @@ test_older_release_does_not_start_the_site_deploy() {
     tag_and_push v0.2.0
     GH_RELEASE_TAGS="v0.3.0" assert_status 0 run_release
     assert_contains "$(cat "$CALL_LOG")" "--latest=false"
+    assert_not_contains "$(cat "$CALL_LOG")" "site 0.2.0"
     assert_not_contains "$(cat "$CALL_LOG")" "gh workflow run"
     assert_not_contains "$(cat "$LAST_OUT")" "site deploy"
     assert_contains "$(cat "$CALL_LOG")" "cask 0.2.0"
@@ -634,6 +675,7 @@ test_overridden_app_repository_does_not_start_the_site_deploy() {
     prepare
     tag_and_push v0.2.0
     assert_status 0 run_release
+    assert_not_contains "$(cat "$CALL_LOG")" "site 0.2.0"
     assert_not_contains "$(cat "$CALL_LOG")" "gh workflow run"
     assert_not_contains "$(cat "$LAST_OUT")" "site deploy"
 }
@@ -642,7 +684,7 @@ test_failed_site_deploy_warns_and_still_updates_the_cask() {
     prepare
     GH_REPO="AgentTacho/agenttacho"
     tag_and_push v0.2.0
-    GH_FAIL_ON="workflow run" assert_status 0 run_release
+    SITE_STATUS=3 GH_FAIL_ON="workflow run" assert_status 0 run_release
     assert_contains "$(cat "$LAST_OUT")" "release: warning: could not start the site deploy (gh: simulated failure); start it with: gh workflow run deploy.yml -R AgentTacho/agenttacho.github.io"
     assert_before "gh workflow run deploy.yml" "cask 0.2.0"
 }

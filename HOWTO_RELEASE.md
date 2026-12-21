@@ -3,7 +3,7 @@
 This runbook publishes a new AgentTacho release: the signed, notarized DMG on GitHub, the website deploy and the Homebrew cask. Follow the steps in order. The one-time prerequisites are set up once per machine; the per-release steps run for every version.
 
 - **Prerequisites** (once per machine): the signing certificate and the notarization profile.
-- **Release a new version** (every release): preflight, dry run, tag, release, verify, site fallback.
+- **Release a new version** (every release): preflight, dry run, tag, release (which also updates the site's fallback), verify.
 - **Recovery** when a step fails.
 - **Reference** for the variables, CI signing, the update test and the DMG backgrounds.
 
@@ -100,9 +100,9 @@ make release
 
 To release on a lower signing tier on purpose, set `ALLOW_TIER_DOWNGRADE=1`; the output then says the downgrade was deliberate. `make app` and `make dmg` only warn about such a certificate.
 
-When the checks pass, `make release` builds and signs the app, creates the DMG, notarizes it when possible, creates a draft GitHub release, uploads the DMG, its `.sha256` file and `release-info.json`, publishes the release, starts the website deploy (`deploy.yml` in `AgentTacho/agenttacho.github.io`) and updates the `agenttacho` cask in `AgentTacho/homebrew-tap`. Before the upload it checks that the checksum in `release-info.json` matches the final DMG.
+When the checks pass, `make release` builds and signs the app, creates the DMG, notarizes it when possible, creates a draft GitHub release, uploads the DMG, its `.sha256` file and `release-info.json`, publishes the release, points the website's download fallback at it (see [Step 6](#step-6-the-sites-fallback-release)), and updates the `agenttacho` cask in `AgentTacho/homebrew-tap`. Before the upload it checks that the checksum in `release-info.json` matches the final DMG.
 
-The cask moves only to the latest published release, and the GitHub release is marked latest only when its tag is the highest one. The website deploy starts only for the latest release of `AgentTacho/agenttacho`; if starting it fails, `make release` prints a warning with the command to run by hand and carries on.
+The cask moves only to the latest published release, and the GitHub release is marked latest only when its tag is the highest one. The site fallback and the website deploy are handled only for the latest release of `AgentTacho/agenttacho`; when one of them fails, `make release` prints a warning with the command to run by hand and carries on. Waiting for the site's checks adds a few minutes to the release.
 
 ### Step 5: Verify
 
@@ -112,23 +112,17 @@ Confirm the release is live and complete.
 - The release notes list the expected changes.
 - `brew update && brew info --cask agenttacho/tap/agenttacho` shows the new version (the tap can lag GitHub by a little).
 - The website deploy for `AgentTacho/agenttacho.github.io` ran.
+- The site's fallback pull request `release-fallback-X.Y.Z` is merged (the `site:` lines of `make release` name it).
 
-### Step 6: Update the site's fallback release
+### Step 6: The site's fallback release
 
-The site's download button reads the latest release from the GitHub API at build time. When that call fails, the build falls back to `src/data/release-fallback.json`, so the file must always name a DMG that exists. `make release` does not touch it, and it is easy to forget: it fell two releases behind before this step existed.
+The site's download button reads the latest release from the GitHub API at build time. When that call fails, the build falls back to `src/data/release-fallback.json`, so the file must always name a DMG that exists. It once fell two releases behind while this step was manual.
 
-In the site checkout, on a branch, set the version and the DMG name and open a pull request (never push to the site's `main` directly):
+`make release` now does this step: `scripts/release/update-site-fallback.sh X.Y.Z` clones the site, pushes the branch `release-fallback-X.Y.Z` with the new file, opens a pull request (or reuses an open one), closes older open `release-fallback-*` pull requests as superseded, waits for the pull request's checks (up to 15 minutes) and squash-merges it when they pass. The merge's push to the site's `main` starts the deploy. When the fallback already names the version, nothing changes and `make release` starts the deploy directly.
 
-```bash
-cd <site checkout>
-git switch -c release-fallback-X.Y.Z origin/main
-printf '{ "version": "X.Y.Z", "dmg": "AgentTacho-X.Y.Z.dmg" }\n' > src/data/release-fallback.json
-npm run check && npm run build && npm test
-git commit -am "chore: release fallback X.Y.Z"
-gh pr create --fill
-```
+**Check:** the `site:` lines of `make release` end with `merged <pull request URL> (fallback X.Y.Z)`, and `src/data/release-fallback.json` on the site's `main` names `X.Y.Z`. The release is complete only then.
 
-**Check:** after the pull request is merged, `src/data/release-fallback.json` on the site's `main` names `X.Y.Z`. The release is complete only then.
+When a check fails, no check is reported or the checks take longer, the pull request stays open and `make release` prints the `gh pr merge` command to run once it is fine. To redo the whole step, run `scripts/release/update-site-fallback.sh X.Y.Z`.
 
 ---
 
@@ -153,6 +147,10 @@ make cask VERSION=X.Y.Z
 ```
 
 `make cask` downloads the release's DMG and stops when its checksum differs from `release-info.json`.
+
+### The site fallback was not updated
+
+`make release` printed `warning: could not update the site fallback`, or a `site: warning:` line left the pull request open. Run `scripts/release/update-site-fallback.sh X.Y.Z` again once the cause is fixed (it reuses the open pull request), or merge the open one with the printed `gh pr merge` command.
 
 ### The website deploy did not start
 
