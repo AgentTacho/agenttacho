@@ -10,6 +10,10 @@ All unknowns were answered from the code at `1b6c304c`; there is no new technolo
 
 **Alternatives considered**: merging the JSON objects (would keep unknown keys, but conflicts and validation need the typed model, and spec 001's contract says only known keys are written); refusing to save when the file changed (loses the user's time and gives them a conflict to solve by hand).
 
+**Equality is stored equality.** Some values live only in memory, for example a token-based account's condition kept while "Directory only" is chosen. After a hand edit the decoded file lacks them, which would look like a change. All comparisons (settings, entries, reload detection) therefore use the stored form (encoded and decoded again). When the stored forms of file and window are equal, the window's in-memory value is kept.
+
+**Prices** are keyed by `PriceTable.canonicalModel`, as Settings matches them, also for the check for repeated models.
+
 ## R2. Undo
 
 **Decision**: an undo step stores the pair (`before`, `after`): the file's configuration right before the write with waiting undos applied, and the configuration written. Reverting merges with base `after`, window `before`, and the policy "file wins". Steps waiting to be applied are kept in order, so two quick undos both count.
@@ -22,11 +26,13 @@ All unknowns were answered from the code at `1b6c304c`; there is no new technolo
 
 **Decision**: if the file's order equals the base's, the window's order is taken as it is (this keeps today's results without hand edits, and exact Undo). Otherwise, if the user reordered in the window, the window's order wins; if not, the file's order is the base and `reconcilingArrangement(previous: file)` places the window's additions, moves and removals. "Reordered" compares the relative order of entries present in both; for members, of accounts in the same group in both.
 
+For a Settings change the first rule needs the file's entries and group members to equal the base's too; for Undo comparing the stored value is enough, because exact restoration needs it. "Reordered" compares resolved orders (`arrangedEntries`), since the stored value can be nil.
+
 **Rationale**: `reconcilingArrangement` already implements spec 008 FR-005 to FR-008 and spec 009 FR-011; calling it with the file as `previous` gives these rules for the merged configuration. A plain field comparison would treat every added account as a reorder.
 
 ## R4. Reading the file reliably
 
-**Decision**: `loadLocked(force:)`. Without `force` the modification date shortcut stays, but only when the last read succeeded. With `force` (Settings change, headline click) the bytes are always read; when they equal the bytes last read or written and there is no error, the known configuration is returned without notes. Paths go through the link's target; a link without a target is a broken file.
+**Decision**: `loadLocked(force:)`. Without `force` the modification date shortcut stays, but only when the last read succeeded. With `force` (Settings change, headline click) the bytes are always read; when they equal the bytes last read or written and there is no error, the known configuration is returned without notes and the new modification date is stored, so the next refresh does not parse the file again. The byte comparison applies to forced reads only; a refresh that sees another date reads and notes as today. Paths go through the link's target; a link without a target is a broken file.
 
 **Rationale**: the shortcut stores the date before reading, so a file that became readable without an edit stays broken forever. Comparing bytes avoids repeated load notes on every Settings change.
 
@@ -36,11 +42,13 @@ All unknowns were answered from the code at `1b6c304c`; there is no new technolo
 
 **Decision**: `ConfigStore` exposes `state` (configuration and `isPlaceholder`) read under one lock. The flag is set when `makeDefault` stands in for a broken file and cleared by the first valid read or write. A missing file at first launch is not a placeholder: the default is written and is the user's configuration.
 
+The app keeps the pair as one value, taken from the store together. A headline click that repairs the read keeps the app's flag with the configuration it still displays; the next refresh brings both. The session reads the app's current pair, not the argument of a change callback, which can be older.
+
 **Uses**: the login item is reconciled at the first non-preliminary snapshot with `isPlaceholder == false`; the reminder tracker keeps records of unknown accounts while it is true; the session drops edits to entries of the placeholder when the first valid configuration arrives, in whichever call that happens.
 
 ## R6. Retrying a refused change
 
-**Decision**: while the window shows a problem, every published refresh result triggers another apply attempt. Nothing is written when it fails again.
+**Decision**: while the window shows a problem, every published refresh result triggers another apply attempt. Nothing is written when it fails again. The attempt is skipped while a delayed apply of the window is pending, so half-typed input is not applied early. The decision is a function of `SettingsSession`.
 
 **Rationale**: covers a repaired file, a corrected pattern and a combination that became valid, without a separate trigger for each. `onChange(of: model.configuration)` alone would miss a file repaired to the same content.
 
@@ -48,7 +56,7 @@ All unknowns were answered from the code at `1b6c304c`; there is no new technolo
 
 **Decision**: a value `RecordSources` built from the configuration: the OpenCode directories, and per account id the account type, harness, effective main directory, trimmed additional directories, session kind, effective condition and custom marker. The coordinator keeps the last one and discards all budgets' observations when it differs, through the same path as a price change.
 
-**Rationale**: `needsRefresh` contains more (interval, week fallback, live limits, budgets), which must not discard. A separate small value states the rule in one place and is easy to test. Accounts are compared by id, not by position, because attribution does not depend on list order.
+**Rationale**: `needsRefresh` contains more (interval, week fallback, live limits, budgets), which must not discard. A separate small value states the rule in one place and is easy to test. The custom marker counts only for subscription accounts; token-based accounts do not store one. Accounts are compared by id, not by position, because attribution does not depend on list order.
 
 ## R8. Earlier window end
 

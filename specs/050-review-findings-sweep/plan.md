@@ -91,9 +91,9 @@ Sources/UsageCore/Notifications/ResetTicketExpiry.swift        # outcome, drop e
 Sources/UsageCore/Notifications/PendingNotificationQueue.swift # drop waiting reminders
 Sources/AgentTacho/{App,SettingsView,NotificationPresenter}.swift  # wiring
 Tests/UsageCoreTests/{ConfigurationMerge,SettingsSession,RecordSources,ConfigurationLogText}Tests.swift  # new
-Tests/UsageCoreTests/{ConfigStore,Configuration,RefreshCoordinator,ObservationLog,ThresholdTracker,CredentialAlertTracker,ResetTicketExpiryTracker,PendingNotificationQueue}Tests.swift
+Tests/UsageCoreTests/{ConfigStore,Configuration,RefreshCoordinator,ObservationLog,ThresholdTracker,CredentialAlertTracker,ResetTicketExpiryTracker,ResetTicketNoToken,PendingNotificationQueue,BarLayout}Tests.swift
 docs/configuration.md             # the five keys, editing by hand while Settings is used
-specs/{008,012,014,015,017,027,033,044}-*/spec.md  # amendment notes (FR-023)
+specs/{008,011,012,014,015,017,027,033,043,044,046}-*/spec.md  # amendment notes (FR-023)
 brainstorm/idea-inbox.md          # the nine findings leave the inbox
 ```
 
