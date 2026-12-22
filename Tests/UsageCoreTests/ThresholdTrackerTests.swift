@@ -1004,12 +1004,73 @@ extension OwnBudgetThresholdTests {
         #expect(Self.thresholds(&tracker, Self.codex(85, resetsAt: later)) == [80])
     }
 
-    /// The same rule holds for Claude windows: an earlier end is ignored.
-    @Test func claudeEarlierEndIsIgnored() {
+    /// Spec 050 FR-012 (amends spec 015): a Claude window that ends earlier
+    /// belongs to another login or was corrected. It records a new baseline
+    /// without a notification, and later crossings in it notify (US2
+    /// scenario 2).
+    @Test(arguments: [Subject.claudeFiveHour, .claudeSevenDay])
+    func claudeEarlierEndIsANewBaseline(_ subject: Subject) {
         var tracker = ThresholdTracker()
-        _ = Self.thresholds(&tracker, Self.snapshot(.claudeFiveHour, 40, .new))
-        #expect(Self.thresholds(&tracker, Self.snapshot(.claudeFiveHour, 99, .old)).isEmpty)
-        #expect(Self.thresholds(&tracker, Self.snapshot(.claudeFiveHour, 85, .new)) == [80])
+        _ = Self.thresholds(&tracker, Self.snapshot(subject, 40, .new))
+        #expect(Self.thresholds(&tracker, Self.snapshot(subject, 70)).isEmpty)
+        #expect(Self.thresholds(&tracker, Self.snapshot(subject, 80)) == [80])
+        #expect(tracker.takeNotes() == ["window moved earlier, new baseline without a notification: Claude Max \(subject == .claudeFiveHour ? "5-hour" : "7-day")"])
+        #expect(tracker.takeNotes().isEmpty)
+
+        // A baseline already above the threshold stays silent too.
+        var above = ThresholdTracker()
+        _ = Self.thresholds(&above, Self.snapshot(subject, 40, .new))
+        #expect(Self.thresholds(&above, Self.snapshot(subject, 85)).isEmpty)
+        #expect(Self.thresholds(&above, Self.snapshot(subject, 90)).isEmpty)
+        #expect(Self.thresholds(&above, Self.snapshot(subject, 96)) == [95])
+        #expect(above.takeNotes().count == 1)
+    }
+
+    /// Spec 050 edge case: back to the login whose window ends later counts
+    /// as a window reset, so thresholds already exceeded notify once.
+    @Test func switchingBackNotifiesLikeAReset() {
+        var tracker = ThresholdTracker()
+        _ = Self.thresholds(&tracker, Self.snapshot(.claudeSevenDay, 85, .new))
+        #expect(Self.thresholds(&tracker, Self.snapshot(.claudeSevenDay, 10)).isEmpty)
+        #expect(Self.thresholds(&tracker, Self.snapshot(.claudeSevenDay, 85, .new)) == [80])
+        #expect(Self.thresholds(&tracker, Self.snapshot(.claudeSevenDay, 10)).isEmpty)
+        // One line per move, none for the way back.
+        #expect(tracker.takeNotes().count == 2)
+    }
+
+    /// Spec 050 FR-013, FR-020 (US2 scenario 3): one line per recorded end
+    /// and run, also after live limits were off and on again.
+    @Test func codexEarlierEndIsNotedOncePerRecordedEnd() {
+        var tracker = ThresholdTracker()
+        let a = Self.codexWeekReset, b = a.addingTimeInterval(7 * 86400), c = b.addingTimeInterval(7 * 86400)
+        for end in [b, a, b, a, a, b.addingTimeInterval(60), a] {
+            _ = Self.thresholds(&tracker, Self.codex(40, resetsAt: end))
+        }
+        let line = "earlier window ignored: ChatGPT Plus weekly"
+        #expect(tracker.takeNotes() == [line])
+
+        // Off and on: the state starts over, the line does not.
+        _ = Self.thresholds(&tracker, Self.codex(40, resetsAt: b), Self.config(liveLimits: false))
+        for end in [b.addingTimeInterval(3), a] { _ = Self.thresholds(&tracker, Self.codex(40, resetsAt: end)) }
+        #expect(tracker.takeNotes().isEmpty)
+
+        // A new recorded end is another window to be told about.
+        for end in [c, b, c, b] { _ = Self.thresholds(&tracker, Self.codex(40, resetsAt: end)) }
+        #expect(tracker.takeNotes() == [line])
+    }
+
+    /// Spec 050 FR-021: an hour of unchanged refreshes adds no line, and
+    /// budgets never do, whatever their window does.
+    @Test(arguments: Subject.allCases)
+    func ordinaryObservationsLeaveNoNote(_ subject: Subject) {
+        var tracker = ThresholdTracker()
+        for _ in 0..<12 { _ = Self.thresholds(&tracker, Self.snapshot(subject, 40)) }
+        _ = Self.thresholds(&tracker, Self.snapshot(subject, 85, .new))
+        #expect(tracker.takeNotes().isEmpty)
+        if subject.isBudgetOwner {
+            #expect(Self.thresholds(&tracker, Self.snapshot(subject, 85)) == [80])
+            #expect(tracker.takeNotes().isEmpty)
+        }
     }
 
     /// Re-baseline 6, a changed credential directory or Codex home (spec 015
