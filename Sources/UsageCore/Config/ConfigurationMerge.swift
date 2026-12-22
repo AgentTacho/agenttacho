@@ -63,6 +63,7 @@ public enum ConfigurationMerge {
         result.accounts = mergeEntries(\.accounts, by: accountEntries, base: base, window: window, file: file, policy: policy, conflicts: &conflicts)
         result.groups = mergeEntries(\.groups, by: groupEntries, base: base, window: window, file: file, policy: policy, conflicts: &conflicts)
         result.priceOverrides = mergeEntries(\.priceOverrides, by: priceEntries, base: base, window: window, file: file, policy: policy, conflicts: &conflicts)
+        result = mergeArrangement(into: result, base: base, window: window, file: file, policy: policy, conflicts: &conflicts)
         return Result(configuration: result, conflicts: conflicts.sorted())
     }
 
@@ -74,6 +75,7 @@ public enum ConfigurationMerge {
         names.formUnion(changedEntries(\.accounts, by: accountEntries, from: old, to: new))
         names.formUnion(changedEntries(\.groups, by: groupEntries, from: old, to: new))
         names.formUnion(changedEntries(\.priceOverrides, by: priceEntries, from: old, to: new))
+        if old.arrangement != new.arrangement { names.insert(arrangementKey) }
         return names
     }
 
@@ -217,6 +219,60 @@ public enum ConfigurationMerge {
         return Set(Set(o.ids).union(n.ids).filter { o.forms[$0] != n.forms[$0] }.map(kind.name))
     }
 
+    // MARK: Saved order
+
+    private static let arrangementKey = "arrangement"
+
+    /// contracts/settings-merge.md "Saved order of the bar". `merged` still
+    /// has the file's order. An order is changed when entries both sides
+    /// hold follow each other differently; an added, moved or removed entry
+    /// alone is placed into the file's order (FR-002, research R3).
+    private static func mergeArrangement(into merged: Configuration, base: Configuration, window: Configuration, file: Configuration,
+                                         policy: Policy, conflicts: inout Set<String>) -> Configuration {
+        var result = merged
+        result.arrangement = window.arrangement
+        let (baseOrder, windowOrder, fileOrder) = (base.resolvedArrangement, window.resolvedArrangement, file.resolvedArrangement)
+        // Untouched in the file: the window's order as it is, which is what
+        // makes Undo exact (FR-005). A Settings change also needs the same
+        // entries, since the window's order names only its own.
+        if file.arrangement == base.arrangement && (policy == .fileWins || fileOrder == baseOrder) { return result }
+
+        let reordered = !windowOrder.hasSameRelativeOrder(as: baseOrder)
+        let differs = !windowOrder.hasSameRelativeOrder(as: fileOrder)
+        if reordered && policy == .windowWins {
+            // An entry added by hand is no order the window overrides (FR-003).
+            if differs && !fileOrder.hasSameRelativeOrder(as: baseOrder) { conflicts.insert(arrangementKey) }
+            return result
+        }
+        // A reorder Undo cannot revert is named (FR-005).
+        if reordered && differs { conflicts.insert(arrangementKey) }
+        result.arrangement = file.arrangement
+        return result.reconcilingArrangement(previous: file)
+    }
+
+    // MARK: Placeholder
+
+    /// Both sides without the accounts and groups that exist only in the
+    /// placeholder configuration `base`, and without references to them, so
+    /// an edit of a placeholder account never reaches the user's file (spec
+    /// 050 FR-004).
+    public static func droppingPlaceholder(base: Configuration, window: Configuration) -> (base: Configuration, window: Configuration) {
+        let accountIds = Set(base.accounts.map(\.id)), groupIds = Set(base.groups.map(\.id))
+        func dropping(_ config: Configuration) -> Configuration {
+            // An account added in the window keeps the budget of its group.
+            var copy = groupIds.reduce(config) { $0.removingGroup(id: $1, destination: .ownBudgets) }
+            copy.accounts.removeAll { accountIds.contains($0.id) }
+            if let id = copy.alignmentAccountId, accountIds.contains(id) { copy.alignmentAccountId = base.alignmentAccountId }
+            if var order = copy.arrangement {
+                order.entries.removeAll { ($0.kind == .account ? accountIds : groupIds).contains($0.id) }
+                order.members = order.members.filter { !groupIds.contains($0.key) }.mapValues { $0.filter { !accountIds.contains($0) } }
+                copy.arrangement = order
+            }
+            return copy
+        }
+        return (dropping(base), dropping(window))
+    }
+
     // MARK: Stored forms
 
     /// The bytes a value is written as, with sorted keys. It is not decoded
@@ -228,14 +284,5 @@ public enum ConfigurationMerge {
         // Only a value that cannot be written at all, such as an amount that
         // is not a number, gets here; its description tells it apart.
         return (try? encoder.encode(value)) ?? Data(String(reflecting: value).utf8)
-    }
-}
-
-extension Array where Element: Hashable {
-    /// True when the elements both lists hold follow each other in the same
-    /// order (spec 050 FR-002: additions and removals are no reorder).
-    func hasSameRelativeOrder(as other: [Element]) -> Bool {
-        let mine = Set(self), others = Set(other)
-        return filter(others.contains) == other.filter(mine.contains)
     }
 }

@@ -153,7 +153,10 @@ import Testing
         let deletedInSettings = Merge.merge(base: base, window: removed, file: edited, policy: .windowWins)
         #expect(deletedInSettings == .init(configuration: removed, conflicts: ["account own"]))
         let editedInSettings = Merge.merge(base: base, window: edited, file: removed, policy: .windowWins)
-        #expect(editedInSettings == .init(configuration: edited, conflicts: ["account own"]))
+        #expect(editedInSettings.configuration.accounts == edited.accounts)
+        #expect(editedInSettings.conflicts == ["account own"])
+        // It comes back as an addition to the file's order: last (FR-002).
+        #expect(editedInSettings.configuration.arrangedEntries.last?.ref == EntryRef(kind: .account, id: "own"))
 
         #expect(Merge.merge(base: base, window: removed, file: edited, policy: .fileWins) == .init(configuration: edited, conflicts: ["account own"]))
         #expect(Merge.merge(base: base, window: edited, file: removed, policy: .fileWins) == .init(configuration: removed, conflicts: ["account own"]))
@@ -322,5 +325,197 @@ import Testing
         #expect(Merge.merge(base: base, window: base, file: other, policy: policy) == .init(configuration: other, conflicts: []))
         #expect(Merge.merge(base: base, window: other, file: try Self.stored(base), policy: policy).configuration == other)
         #expect(Merge.merge(base: base, window: base, file: try Self.stored(other), policy: policy).configuration == other)
+    }
+
+    // MARK: Saved order (spec 050 FR-002, research R3)
+
+    typealias Order = ArrangementReconcileTests
+
+    /// Entries a, b (accounts) and g, h (groups); m1, m2 in g, n1 in h.
+    static func ordered(_ entries: [String]? = nil, members: [String: [String]] = [:]) -> Configuration {
+        Order.config(arrangement: entries.map { Order.arrangement($0, members: members) })
+    }
+
+    static let handOrder = ["g:h", "g:g", "a:b", "a:a"]
+
+    /// What Settings hands over: the draft with the placement rules applied.
+    static func inWindow(_ base: Configuration, _ change: (inout Configuration) -> Void) -> Configuration {
+        changed(base, change).settingsCandidate(applied: base, undoTarget: nil)
+    }
+
+    /// A hand reorder survives an account added, moved or removed in the
+    /// window; the window's change is placed into it (spec 008 FR-005 to
+    /// FR-008).
+    @Test(arguments: [nil, ["a:a", "g:g", "a:b", "g:h"]] as [[String]?])
+    func aHandReorderSurvivesStructuralChangesInTheWindow(stored: [String]?) {
+        let base = Self.ordered(stored)
+        let file = Self.changed(base) { $0.arrangement = Order.arrangement(Self.handOrder, members: ["g": ["m2", "m1"], "h": ["n1"]]) }
+
+        let added = Merge.merge(base: base, window: Self.inWindow(base) { $0.accounts.append(Order.newSubscription("new")) }, file: file, policy: .windowWins)
+        #expect(Order.order(added.configuration) == Self.handOrder + ["a:new"])
+        #expect(Order.members(added.configuration, "g") == ["m2", "m1"])
+        #expect(added.conflicts.isEmpty)
+
+        let moved = Merge.merge(base: base, window: Self.inWindow(base) { $0 = $0.movingAccountToOwnBudget(accountId: "m1") }, file: file, policy: .windowWins)
+        #expect(Order.order(moved.configuration) == ["g:h", "g:g", "a:m1", "a:b", "a:a"])
+        #expect(moved.conflicts.isEmpty)
+
+        let removed = Merge.merge(base: base, window: Self.inWindow(base) { $0 = $0.removingAccount(id: "b") }, file: file, policy: .windowWins)
+        #expect(Order.order(removed.configuration) == ["g:h", "g:g", "a:a"])
+        #expect(removed.conflicts.isEmpty)
+
+        let joined = Merge.merge(base: base, window: Self.inWindow(base) { $0 = $0.movingAccountToGroup(accountId: "b", groupId: "g") }, file: file, policy: .windowWins)
+        #expect(Order.order(joined.configuration) == ["g:h", "g:g", "a:a"])
+        #expect(Order.members(joined.configuration, "g") == ["m2", "m1", "b"])
+    }
+
+    /// Nothing stored, and the file gained an account: both new accounts
+    /// are there, the window's last.
+    @Test func bothSidesAddAnAccountWithNothingStored() {
+        let base = Self.ordered()
+        let file = Self.changed(base) { $0.accounts.append(Order.newSubscription("hand")) }
+        let window = Self.inWindow(base) { $0.accounts.append(Order.newSubscription("new")) }
+        let result = Merge.merge(base: base, window: window, file: file, policy: .windowWins)
+        #expect(result.configuration.accounts.map(\.id) == ["a", "m1", "m2", "b", "n1", "hand", "new"])
+        #expect(Order.order(result.configuration) == ["a:a", "a:b", "a:hand", "g:g", "g:h", "a:new"])
+        #expect(result.conflicts.isEmpty)
+    }
+
+    /// The order the file gets from its account list alone counts too: an
+    /// account added in the window does not store the old default order.
+    @Test func aHandReorderedAccountListKeepsItsDefaultOrder() {
+        let base = Self.ordered()
+        let file = Self.changed(base) { $0.accounts.swapAt(0, 3) }
+        let window = Self.inWindow(base) { $0.accounts.append(Order.newSubscription("new")) }
+        let result = Merge.merge(base: base, window: window, file: file, policy: .windowWins)
+        #expect(Order.order(result.configuration) == ["a:b", "a:a", "g:g", "g:h", "a:new"])
+    }
+
+    @Test func aReorderInTheWindowWinsAndIsAConflict() {
+        let base = Self.ordered()
+        let file = Self.changed(base) { $0.arrangement = Order.arrangement(Self.handOrder, members: ["g": ["m1", "m2"], "h": ["n1"]]) }
+        let window = Self.inWindow(base) { $0.arrangement = Order.arrangement(["a:b", "a:a", "g:g", "g:h"], members: ["g": ["m1", "m2"], "h": ["n1"]]) }
+        let result = Merge.merge(base: base, window: window, file: file, policy: .windowWins)
+        #expect(result == .init(configuration: window, conflicts: ["arrangement"]))
+        #expect(Merge.changedNames(from: base, to: window) == ["arrangement"])
+
+        // The same reorder on both sides is none, whatever is stored.
+        let same = Self.changed(base) { $0.arrangement = Order.arrangement(["a:b", "a:a"]) }
+        let agreed = Merge.merge(base: base, window: window, file: same, policy: .windowWins)
+        #expect(Order.order(agreed.configuration) == ["a:b", "a:a", "g:g", "g:h"])
+        #expect(agreed.conflicts.isEmpty)
+    }
+
+    /// Members count like entries.
+    @Test func aMemberReorderInTheWindowWins() {
+        let base = Self.ordered()
+        let file = Self.changed(base) { $0.arrangement = Order.arrangement(Self.handOrder) }
+        let window = Self.inWindow(base) { $0.arrangement = Order.arrangement(["a:a", "a:b", "g:g", "g:h"], members: ["g": ["m2", "m1"], "h": ["n1"]]) }
+        let result = Merge.merge(base: base, window: window, file: file, policy: .windowWins)
+        #expect(Order.members(result.configuration, "g") == ["m2", "m1"])
+        #expect(result.conflicts == ["arrangement"])
+    }
+
+    /// The file only gained an account: nobody else reordered, so the
+    /// window's order is no conflict, and the new account goes last (FR-002,
+    /// FR-003).
+    @Test func aReorderInTheWindowKeepsAnAccountAddedByHand() {
+        let base = Self.ordered(["a:a", "g:g", "a:b", "g:h"])
+        let file = Self.changed(base) { $0.accounts.append(Order.newSubscription("hand")) }
+        let window = Self.inWindow(base) { $0.arrangement = Order.arrangement(Self.handOrder, members: ["g": ["m1", "m2"], "h": ["n1"]]) }
+        let result = Merge.merge(base: base, window: window, file: file, policy: .windowWins)
+        #expect(Order.order(result.configuration) == Self.handOrder + ["a:hand"])
+        #expect(result.conflicts.isEmpty)
+    }
+
+    // MARK: Undo (spec 050 FR-005, spec 008 FR-014, spec 009 FR-012)
+
+    static func removals(_ before: Configuration) -> [Configuration] {
+        [
+            inWindow(before) { $0 = $0.removingGroup(id: "g", destination: .ownBudgets) },
+            inWindow(before) { $0 = $0.removingGroup(id: "g", destination: .group(id: "h")) },
+            inWindow(before) { $0 = $0.removingAccount(id: "a") },
+            inWindow(before) { $0 = $0.removingAccount(id: "m1") },
+            inWindow(before) { $0.arrangement = Order.arrangement(handOrder) },
+        ]
+    }
+
+    @Test func undoRestoresExactlyWhatWasRemoved() throws {
+        for before in [Self.ordered(), Self.ordered(["a:a", "g:g", "a:b", "g:h"], members: ["g": ["m2", "m1"]])] {
+            for after in Self.removals(before) {
+                #expect(after != before)
+                #expect(Merge.merge(base: after, window: before, file: after, policy: .fileWins) == .init(configuration: before, conflicts: []))
+                #expect(Merge.merge(base: after, window: before, file: try Self.stored(after), policy: .fileWins).configuration == before)
+                // A hand edit of another setting changes nothing about it.
+                let edited = Self.changed(after) { $0.refreshIntervalSeconds = 600 }
+                let expected = Self.changed(before) { $0.refreshIntervalSeconds = 600 }
+                #expect(Merge.merge(base: after, window: before, file: edited, policy: .fileWins) == .init(configuration: expected, conflicts: []))
+            }
+        }
+    }
+
+    /// The order was changed by hand since: it is kept, and the restored
+    /// account is placed by the rules of FR-002.
+    @Test func undoAfterAHandReorderKeepsTheFilesOrder() {
+        let before = Self.ordered(["a:a", "g:g", "a:b", "g:h"])
+        let after = Self.inWindow(before) { $0 = $0.removingAccount(id: "a") }
+        let file = Self.changed(after) { $0.arrangement = Order.arrangement(["g:h", "a:b", "g:g"]) }
+        let result = Merge.merge(base: after, window: before, file: file, policy: .fileWins)
+        #expect(Order.order(result.configuration) == ["g:h", "a:b", "g:g", "a:a"])
+        #expect(result.conflicts.isEmpty)
+    }
+
+    /// A reorder that cannot be reverted is named (FR-005).
+    @Test func undoOfAReorderChangedByHandSinceIsNamed() {
+        let before = Self.ordered(["a:a", "g:g", "a:b", "g:h"])
+        let after = Self.inWindow(before) { $0.arrangement = Order.arrangement(Self.handOrder) }
+        let file = Self.changed(after) { $0.arrangement = Order.arrangement(["a:b", "g:h", "g:g", "a:a"]) }
+        let result = Merge.merge(base: after, window: before, file: file, policy: .fileWins)
+        #expect(result == .init(configuration: file, conflicts: ["arrangement"]))
+    }
+
+    // MARK: Placeholder (spec 050 FR-004)
+
+    /// The placeholder account, edited in the window, never reaches the
+    /// user's file; other edits do.
+    @Test func editsToThePlaceholderAreDiscarded() throws {
+        let placeholder = ConfigStore.makeDefault(hasDefaultCredentials: true)
+        let id = try #require(placeholder.accounts.first?.id)
+        let window = Self.inWindow(placeholder) {
+            $0.accounts[0].displayName = "Edited"
+            $0.alignmentAccountId = id
+            $0.accounts.append(Order.newSubscription("new"))
+            $0.refreshIntervalSeconds = 600
+            $0.arrangement = Order.arrangement(["a:new", "a:\(id)"])
+        }
+        let dropped = Merge.droppingPlaceholder(base: placeholder, window: window)
+        #expect(dropped.base.accounts.isEmpty)
+        #expect(dropped.window.accounts.map(\.id) == ["new"])
+        #expect(dropped.window.alignmentAccountId == nil)
+        #expect(Order.order(dropped.window) == ["a:new"])
+        #expect(dropped.window.arrangement?.entries.contains { $0.id == id } == false)
+
+        let file = Self.ordered(Self.handOrder)
+        let result = Merge.merge(base: dropped.base, window: dropped.window, file: file, policy: .windowWins)
+        #expect(result.configuration.account(id: id) == nil)
+        #expect(result.configuration.alignmentAccountId == nil)
+        #expect(result.configuration.refreshIntervalSeconds == 600)
+        #expect(Order.order(result.configuration) == Self.handOrder + ["a:new"])
+        #expect(result.conflicts.isEmpty)
+        try result.configuration.validate()
+    }
+
+    /// An account the user added keeps its budget when its group was only a
+    /// placeholder.
+    @Test func aReferenceToAPlaceholderGroupIsDiscarded() throws {
+        let placeholder = Self.ordered()
+        let window = Self.inWindow(placeholder) {
+            $0.accounts.append(Account(id: "new", displayName: "New", kind: .tokenBased(TokenBasedSettings(groupId: "g"))))
+        }
+        let dropped = Merge.droppingPlaceholder(base: placeholder, window: window)
+        #expect(dropped.window.groups.isEmpty)
+        #expect(dropped.window.accounts.map(\.id) == ["new"])
+        #expect(dropped.window.account(id: "new")?.kind.tokenBased?.ownBudget?.budgetUSD == 10)
+        try dropped.window.validate()
     }
 }
