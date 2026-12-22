@@ -140,9 +140,11 @@ import Testing
         #expect(on.drop.map(\.0) == [expiry("a", at: 1_800_000_000)])
         #expect(on.drop.map(\.1.rawValue) == ["expired while queued"])
         #expect(on.drop.map(\.1.outcome) == [.failed])
+        #expect(on.drop.map { $0.1.logMessage(for: $0.0) } == ["not sent (expired while queued): \(alerts[0].logMessage(suppressed: false))"])
         let off = PendingNotificationQueue.dueExpiries(alerts, notify: false, now: now)
         #expect(off.post.isEmpty)
         #expect(off.drop.map(\.1.rawValue) == ["switch off", "switch off"])
         #expect(off.drop.map(\.1.outcome) == [.switchedOff, .switchedOff])
+        #expect(off.drop.map { $0.1.logMessage(for: $0.0) } == alerts.map { "not sent (switch off): \($0.logMessage(suppressed: false))" })
     }
 }

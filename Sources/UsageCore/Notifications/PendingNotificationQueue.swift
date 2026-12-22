@@ -45,7 +45,7 @@ public struct PendingNotificationQueue: Sendable {
         return expiries.count != count
     }
 
-    /// Why a drained expiry alert is dropped; `rawValue` is the reason in
+    /// Why a queued expiry alert is dropped; `rawValue` is the reason in
     /// the log.
     public enum DropReason: String, Sendable {
         case switchOff = "switch off"
@@ -53,6 +53,11 @@ public struct PendingNotificationQueue: Sendable {
 
         /// What the tracker records (spec 050 FR-014, FR-015).
         public var outcome: ResetTicketOutcome { self == .switchOff ? .switchedOff : .failed }
+
+        /// The log line of a dropped alert (spec 050 contracts/log-lines.md).
+        public func logMessage(for alert: ResetTicketExpiryAlert) -> String {
+            "not sent (\(rawValue)): \(alert.logMessage(suppressed: false))"
+        }
     }
 
     /// Splits drained expiry alerts into those to post and those to drop

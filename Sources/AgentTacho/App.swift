@@ -326,14 +326,8 @@ final class AppModel {
         updateCountdownPresentation()
         let refresh = config.needsRefresh(comparedTo: previous)
         let trigger: RefreshTrigger = config.needsNetworkRefresh(comparedTo: previous) ? .settings : .local
-        if let line = ConfigurationLogText.notReverted(result.notReverted) {
+        for line in ConfigurationLogText.lines(for: result, refresh: refresh ? trigger : nil) {
             log.append(source: "config", message: line)
-        }
-        if result.written {
-            if let line = ConfigurationLogText.conflicts(result.conflicts) {
-                log.append(source: "config", message: line)
-            }
-            log.append(source: "config", message: ConfigurationLogText.saved(config, refresh: refresh ? trigger : nil))
         }
         // The interval or the toggle causes no refresh; the timer is
         // re-armed instead (spec 016 research R10).
@@ -345,7 +339,7 @@ final class AppModel {
         // (spec 014 FR-012, research R5). The demo build sends none (spec
         // 024 FR-008).
         #if !AGENTTACHO_DEMO
-        let credentialEvents = credentialTracker.configurationChanged(config)
+        let credentialEvents = credentialTracker.configurationChanged(config, previous: previous)
         logNotificationNotes(credentialTracker.takeNotes())
         if !credentialEvents.isEmpty {
             notifications.handle(credentialEvents)
@@ -364,6 +358,11 @@ final class AppModel {
             Task { await coordinator.requestRefresh(trigger: trigger) }
         }
         return result
+    }
+
+    /// The Settings window closed on a change that could not be applied.
+    func logDroppedSettingsChange(_ error: any Error) {
+        log.append(source: "config", message: ConfigurationLogText.droppedWithWindow(error))
     }
 
     /// The notes of a file read by a save or a headline click go to the log

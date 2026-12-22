@@ -42,8 +42,10 @@ final class NotificationPresenter {
     /// `swift run`) notifications are only logged.
     private let available = Bundle.main.bundleIdentifier != nil
     /// Told what became of every free reset reminder it was asked to
-    /// deliver, once per reminder; one replaced in the queue by the next
-    /// step of the same expiry time has none of its own (spec 050 FR-014,
+    /// deliver, once per reminder. One replaced in the queue by the next
+    /// step of the same expiry time has none of its own, and neither has one
+    /// the tracker takes out of the queue itself (`.dropQueued`); one found
+    /// with the switch off when permission arrives does (spec 050 FR-014,
     /// FR-015). Set by the app model, which owns the tracker.
     var onReminderOutcome: (@MainActor (ResetTicketExpiryAlert, ResetTicketOutcome) -> Void)?
     /// The notification center's delegate; the center holds it weakly.
@@ -146,7 +148,7 @@ final class NotificationPresenter {
                 // The tracker recorded it already; only a reminder that was
                 // still queued is news (spec 050 FR-014).
                 if pending.removeExpiry(alert) {
-                    log.append(source: "notifications", message: "not sent (switch off): \(alert.logMessage(suppressed: false))")
+                    log.append(source: "notifications", message: PendingNotificationQueue.DropReason.switchOff.logMessage(for: alert))
                 }
             }
         }
@@ -231,7 +233,7 @@ final class NotificationPresenter {
             let expiries = PendingNotificationQueue.dueExpiries(queued.expiries, notify: notifyFreeResetExpiry(), now: Date())
             expiries.post.forEach { post($0) }
             for (alert, reason) in expiries.drop {
-                log.append(source: "notifications", message: "not sent (\(reason.rawValue)): \(alert.logMessage(suppressed: false))")
+                log.append(source: "notifications", message: reason.logMessage(for: alert))
                 onReminderOutcome?(alert, reason.outcome)
             }
         } else {

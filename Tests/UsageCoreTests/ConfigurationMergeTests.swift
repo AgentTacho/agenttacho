@@ -65,6 +65,15 @@ import Testing
         Setting("seasonalAnimations", { $0.seasonalAnimations = false }),
     ]
 
+    /// The top-level settings with merge rules of their own, for the pairs
+    /// of SC-001.
+    static let lists: [Setting] = [
+        Setting("accounts", { $0.accounts[0].displayName = "Edited" }),
+        Setting("groups", { $0.groups[1].name = "Edited" }),
+        Setting("priceOverrides", { $0.priceOverrides[0].inputPerMTok = 9 }),
+        Setting("arrangement", { $0.arrangement = Order.arrangement(["g:h", "a:own", "a:max", "g:g"], members: ["g": ["m1"]]) }),
+    ]
+
     static func changed(_ config: Configuration, _ change: (inout Configuration) -> Void) -> Configuration {
         var copy = config
         change(&copy)
@@ -104,11 +113,12 @@ import Testing
     }
 
     /// SC-001: a hand edit of one setting and a window change of another
-    /// are both in the result, for every pair.
+    /// are both in the result, for every pair of top-level settings.
     @Test func everyPairOfDifferentSettingsIsKept() {
         let base = Self.base()
-        for inFile in Self.settings {
-            for inWindow in Self.settings where inWindow.key != inFile.key {
+        let all = Self.settings + Self.lists
+        for inFile in all {
+            for inWindow in all where inWindow.key != inFile.key {
                 let both = Self.changed(Self.changed(base, inFile.one), inWindow.one)
                 for policy in [Merge.Policy.windowWins, .fileWins] {
                     let result = Merge.merge(base: base, window: Self.changed(base, inWindow.one), file: Self.changed(base, inFile.one), policy: policy)
@@ -320,6 +330,8 @@ import Testing
             $0.accounts[0].icon = "solid:robot"
             $0.groups.append(BudgetGroup(id: "x", name: "X", budgetUSD: nil))
             $0.priceOverrides = []
+            // As written by hand: not every entry is named.
+            $0.arrangement = Order.arrangement(["g:h", "a:max"])
         }
         #expect(Merge.merge(base: base, window: other, file: base, policy: policy) == .init(configuration: other, conflicts: []))
         #expect(Merge.merge(base: base, window: base, file: other, policy: policy) == .init(configuration: other, conflicts: []))
@@ -340,7 +352,7 @@ import Testing
 
     /// What Settings hands over: the draft with the placement rules applied.
     static func inWindow(_ base: Configuration, _ change: (inout Configuration) -> Void) -> Configuration {
-        changed(base, change).settingsCandidate(applied: base, undoTarget: nil)
+        changed(base, change).reconcilingArrangement(previous: base)
     }
 
     /// A hand reorder survives an account added, moved or removed in the

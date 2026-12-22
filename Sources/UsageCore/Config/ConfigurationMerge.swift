@@ -7,7 +7,7 @@ public struct UndoStep: Equatable, Sendable {
     public let before: Configuration
     public let after: Configuration
 
-    public init(before: Configuration, after: Configuration) {
+    init(before: Configuration, after: Configuration) {
         self.before = before
         self.after = after
     }
@@ -20,29 +20,29 @@ public struct UndoStep: Equatable, Sendable {
 /// Values are the same when their stored forms are: some, such as the
 /// condition of a Directory only account, live only in memory and are kept
 /// (research R1).
-public enum ConfigurationMerge {
+enum ConfigurationMerge {
     /// Who wins a setting changed on both sides.
-    public enum Policy: Equatable, Sendable {
+    enum Policy: Equatable, Sendable {
         /// A change made in Settings (FR-003).
         case windowWins
         /// Undo, which never removes a change it did not make (FR-005).
         case fileWins
     }
 
-    public struct Result: Equatable, Sendable {
-        public var configuration: Configuration
+    struct Result: Equatable, Sendable {
+        var configuration: Configuration
         /// Names of the settings and entries changed on both sides to
         /// different values, sorted (contracts/log-lines.md "Names").
-        public var conflicts: [String]
+        var conflicts: [String]
 
-        public init(configuration: Configuration, conflicts: [String]) {
+        init(configuration: Configuration, conflicts: [String]) {
             self.configuration = configuration
             self.conflicts = conflicts
         }
     }
 
     /// Applies the change from `base` to `window` on top of `file`.
-    public static func merge(base: Configuration, window: Configuration, file: Configuration, policy: Policy) -> Result {
+    static func merge(base: Configuration, window: Configuration, file: Configuration, policy: Policy) -> Result {
         // The headline choice is the dropdown's: always the file's and never
         // a difference (FR-002, spec 027 FR-010).
         let base = base.keepingHeadlineChoices(of: file)
@@ -67,9 +67,23 @@ public enum ConfigurationMerge {
         return Result(configuration: result, conflicts: conflicts.sorted())
     }
 
+    /// Takes `undos` back on top of `file`, oldest first; the conflicts are
+    /// what the file kept (FR-005). The store and the window both use it, so
+    /// what the window shows is what an undo writes.
+    static func reverting(_ undos: [UndoStep], in file: Configuration) -> Result {
+        var configuration = file
+        var conflicts = Set<String>()
+        for step in undos {
+            let reverted = merge(base: step.after, window: step.before, file: configuration, policy: .fileWins)
+            configuration = reverted.configuration
+            conflicts.formUnion(reverted.conflicts)
+        }
+        return Result(configuration: configuration, conflicts: conflicts.sorted())
+    }
+
     /// The names of the settings and entries whose stored forms differ,
     /// headline choices aside.
-    public static func changedNames(from old: Configuration, to new: Configuration) -> Set<String> {
+    static func changedNames(from old: Configuration, to new: Configuration) -> Set<String> {
         let new = new.keepingHeadlineChoices(of: old)
         var names = Set(fields.filter { !$0.isSame(old, new) }.map(\.key))
         names.formUnion(changedEntries(\.accounts, by: accountEntries, from: old, to: new))
@@ -93,7 +107,7 @@ public enum ConfigurationMerge {
     }
 
     /// True when both would be written to the file as the same bytes.
-    public static func isSame(_ lhs: Configuration, _ rhs: Configuration) -> Bool {
+    static func isSame(_ lhs: Configuration, _ rhs: Configuration) -> Bool {
         lhs == rhs || stored(lhs) == stored(rhs)
     }
 
@@ -282,7 +296,7 @@ public enum ConfigurationMerge {
     /// placeholder configuration `base`, and without references to them, so
     /// an edit of a placeholder account never reaches the user's file (spec
     /// 050 FR-004).
-    public static func droppingPlaceholder(base: Configuration, window: Configuration) -> (base: Configuration, window: Configuration) {
+    static func droppingPlaceholder(base: Configuration, window: Configuration) -> (base: Configuration, window: Configuration) {
         let accountIds = Set(base.accounts.map(\.id)), groupIds = Set(base.groups.map(\.id))
         func dropping(_ config: Configuration) -> Configuration {
             // An account added in the window keeps the budget of its group.

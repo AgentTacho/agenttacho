@@ -9,6 +9,7 @@ Additions to the diagnostic log. `<...>` are placeholders; user-chosen names are
 | `config` | `saved from settings: ..., direction <used\|remaining>` | existing save line, extended | 018 |
 | `config` | `changed in the file and in settings, kept the settings value: <names>` | a save with conflicts | 003, 004 |
 | `config` | `not reverted by undo, changed in the file since: <names>` | an undo with conflicts | 005 |
+| `config` | `settings change not applied, dropped with the window: <kind of problem>` | the Settings window closes on a change that was refused | 006, 021 |
 | `refresh` | `group <name> (<period>): no data` and the same for `account budget`, `no limit`, `no limit group` | every refresh without values for that entry | 016 |
 | `notifications` | `window moved earlier, new baseline without a notification: <account> <window>` | Claude, once per move | 012, 020 |
 | `notifications` | `earlier window ignored: <account> <window>` | Codex, once per run and recorded window end | 013, 020 |

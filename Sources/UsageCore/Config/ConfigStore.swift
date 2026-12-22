@@ -15,8 +15,8 @@ public struct SettingsChange: Equatable, Sendable {
     /// logged by the save that applies them (FR-004).
     public var carriedConflicts: Set<String>
 
-    public init(undos: [UndoStep] = [], base: Configuration, window: Configuration,
-                baseIsPlaceholder: Bool = false, carriedConflicts: Set<String> = []) {
+    init(undos: [UndoStep] = [], base: Configuration, window: Configuration,
+         baseIsPlaceholder: Bool = false, carriedConflicts: Set<String> = []) {
         self.undos = undos
         self.base = base
         self.window = window
@@ -39,7 +39,7 @@ public struct SettingsResult: Equatable, Sendable {
     /// False when the file already held the result.
     public let written: Bool
 
-    public init(before: Configuration, configuration: Configuration, conflicts: [String], notReverted: [String], written: Bool) {
+    init(before: Configuration, configuration: Configuration, conflicts: [String], notReverted: [String], written: Bool) {
         self.before = before
         self.configuration = configuration
         self.conflicts = conflicts
@@ -174,13 +174,8 @@ public final class ConfigStore: @unchecked Sendable {
         let (file, error) = loadLocked(force: true)
         if let error, !isMissing || isPlaceholder { throw error }
 
-        var before = file
-        var notReverted = Set<String>()
-        for step in change.undos {
-            let reverted = ConfigurationMerge.merge(base: step.after, window: step.before, file: before, policy: .fileWins)
-            before = reverted.configuration
-            notReverted.formUnion(reverted.conflicts)
-        }
+        let reverted = ConfigurationMerge.reverting(change.undos, in: file)
+        let before = reverted.configuration
         var (base, window) = (change.base, change.window)
         if change.baseIsPlaceholder {
             (base, window) = ConfigurationMerge.droppingPlaceholder(base: base, window: window)
@@ -198,7 +193,7 @@ public final class ConfigStore: @unchecked Sendable {
             // The same in the file; the window may know unstored values.
             lastValid = result
         }
-        return SettingsResult(before: before, configuration: result, conflicts: conflicts, notReverted: notReverted.sorted(), written: writes)
+        return SettingsResult(before: before, configuration: result, conflicts: conflicts, notReverted: reverted.conflicts, written: writes)
     }
 
     /// Reads the file when needed (spec 050 research R4). Without `force`
@@ -356,7 +351,9 @@ public final class ConfigStore: @unchecked Sendable {
 
     /// Validates for saving, which also refuses an invalid regex (spec 038
     /// FR-008), then writes the configuration atomically with the known keys
-    /// only.
+    /// only. It replaces whatever the file holds, a broken one too, so it is
+    /// for the demo's own files and for tests: Settings uses `applySettings`,
+    /// the dropdown `update` (spec 050 FR-001, FR-006).
     public func save(_ config: Configuration) throws {
         try config.validateForSaving()
         lock.lock(); defer { lock.unlock() }

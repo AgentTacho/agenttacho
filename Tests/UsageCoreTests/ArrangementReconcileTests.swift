@@ -298,41 +298,12 @@ import Testing
         #expect(Self.order(withGroup.reconcilingArrangement(previous: stored)) == ["g:h", "a:a", "g:g", "a:b", "g:k"])
     }
 
-    /// FR-014: an edit made right after an undo is judged against the
-    /// restored state, not against the undone one. Undone change: b moved
-    /// from its own budget into g.
-    @Test func editAfterUndoKeepsTheRestoredOrder() {
-        let restored = Self.config(arrangement: Self.arrangement(["a:b", "a:a", "g:g", "g:h"]))
-        let undone = restored.movingAccountToGroup(accountId: "b", groupId: "g").reconcilingArrangement(previous: restored)
-        #expect(Self.order(undone) == ["a:a", "g:g", "g:h"])
-
-        // Applied again unchanged: the undo target passes through.
-        #expect(restored.settingsCandidate(applied: undone, undoTarget: restored) == restored)
-
-        // Another edit inside the same debounce keeps the restored order.
-        var edited = restored
-        edited.refreshIntervalSeconds = 600
-        let candidate = edited.settingsCandidate(applied: undone, undoTarget: restored)
-        #expect(Self.order(candidate) == ["a:b", "a:a", "g:g", "g:h"])
-        #expect(candidate.refreshIntervalSeconds == 600)
-
-        // A structural edit after the undo follows the placement rules
-        // against the restored state.
-        let removed = restored.removingAccount(id: "a").settingsCandidate(applied: undone, undoTarget: restored)
-        #expect(Self.order(removed) == ["a:b", "g:g", "g:h"])
-
-        // Without an undo the last applied configuration is the baseline.
-        var plain = undone
-        plain.refreshIntervalSeconds = 600
-        #expect(Self.order(plain.settingsCandidate(applied: undone, undoTarget: nil)) == ["a:a", "g:g", "g:h"])
-    }
-
     /// Spec 009 FR-002: Settings keeps groups left without members; the
     /// placement rules put the moved account right after its former group.
-    @Test func settingsCandidateKeepsEmptyGroups() {
+    @Test func reconcilingKeepsEmptyGroups() {
         let applied = Self.config(arrangement: Self.arrangement(["g:h", "a:a", "a:b", "g:g"]))
         let draft = applied.movingAccountToOwnBudget(accountId: "n1")
-        let candidate = draft.settingsCandidate(applied: applied, undoTarget: nil)
+        let candidate = draft.reconcilingArrangement(previous: applied)
         #expect(candidate.group(id: "h") == applied.group(id: "h"))
         #expect(Self.order(candidate) == ["g:h", "a:n1", "a:a", "a:b", "g:g"])
     }
@@ -363,55 +334,6 @@ import Testing
         #expect(Self.members(result, "h") == ["n1", "m2", "m1"])
         #expect(result.arrangement?.entries.contains(Self.ref("g:g")) == false)
         #expect(result.arrangement?.members["g"] == nil)
-    }
-
-    /// Spec 009 FR-012: Undo restores the removed group with its position,
-    /// its members' membership, their positions and their shown-in-bar
-    /// settings, for a group with members and for an empty group.
-    @Test func undoRestoresARemovedGroup() {
-        var previous = Self.config(arrangement: Self.arrangement(["a:a", "g:g", "a:b", "g:h"], members: ["g": ["m2", "m1"]]))
-        previous.accounts[1].kind = .tokenBased(TokenBasedSettings(membership: .group(id: "g", shownInBar: true)))
-        for destination in [GroupRemovalDestination.ownBudgets, .group(id: "h")] {
-            let removed = previous.removingGroup(id: "g", destination: destination)
-                .settingsCandidate(applied: previous, undoTarget: nil)
-            #expect(removed.group(id: "g") == nil)
-            // Applying the undo as it is passes the undo target through
-            // (research R3 step 0).
-            #expect(previous.settingsCandidate(applied: removed, undoTarget: previous) == previous)
-
-            // An edit inside the same debounce is judged against the
-            // restored state: g is back at its position with m2, m1 in
-            // that order and m1's share still shown.
-            var edited = previous
-            edited.refreshIntervalSeconds = 600
-            let restored = edited.settingsCandidate(applied: removed, undoTarget: previous)
-            #expect(restored.group(id: "g") == previous.group(id: "g"))
-            #expect(Self.order(restored) == ["a:a", "g:g", "a:b", "g:h"])
-            #expect(Self.members(restored, "g") == ["m2", "m1"])
-            #expect(restored.account(id: "m1")?.kind.tokenBased?.membership == .group(id: "g", shownInBar: true))
-            #expect(restored.account(id: "m2")?.kind.tokenBased?.membership == .group(id: "g", shownInBar: false))
-            #expect(restored.refreshIntervalSeconds == 600)
-
-            // A structural edit after the undo runs the placement rules
-            // against the restored state, not the removed one: g keeps its
-            // position and member order, only b is dropped.
-            let structural = previous.removingAccount(id: "b").settingsCandidate(applied: removed, undoTarget: previous)
-            #expect(Self.order(structural) == ["a:a", "g:g", "g:h"])
-            #expect(Self.members(structural, "g") == ["m2", "m1"])
-            #expect(structural.account(id: "m1")?.kind.tokenBased?.membership == .group(id: "g", shownInBar: true))
-        }
-
-        let emptied = Self.config(arrangement: Self.arrangement(["g:h", "a:a", "g:g", "a:b", "a:n1"]))
-            .movingAccountToOwnBudget(accountId: "n1")
-        let removedEmpty = emptied.removingGroup(id: "h", destination: .ownBudgets)
-            .settingsCandidate(applied: emptied, undoTarget: nil)
-        #expect(Self.order(removedEmpty) == ["a:a", "g:g", "a:b", "a:n1"])
-        #expect(emptied.settingsCandidate(applied: removedEmpty, undoTarget: emptied) == emptied)
-        var editedEmpty = emptied
-        editedEmpty.refreshIntervalSeconds = 600
-        let restoredEmpty = editedEmpty.settingsCandidate(applied: removedEmpty, undoTarget: emptied)
-        #expect(Self.order(restoredEmpty) == ["g:h", "a:a", "g:g", "a:b", "a:n1"])
-        #expect(Self.members(restoredEmpty, "h") == [])
     }
 
     /// Research R3 step 0: nothing changed, nothing rewritten, not even a

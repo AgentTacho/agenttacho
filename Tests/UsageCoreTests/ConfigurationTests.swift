@@ -2105,12 +2105,12 @@ func decodeGroup(_ json: String) throws -> BudgetGroup {
     /// The Settings window's candidate, built from a draft taken before a
     /// click in the dropdown, keeps that click when it is applied (FR-010,
     /// research R7).
-    @Test func settingsCandidateFromAnOldDraftKeepsANewerChoice() throws {
+    @Test func anOldDraftKeepsANewerChoice() throws {
         let applied = try decodeConfig(Self.json())
         var draft = applied
         draft.accounts[1].displayName = "ChatGPT Pro"
         let current = applied.settingHeadline(.claude(.fiveHour), accountId: "acc-claude")
-        let candidate = draft.settingsCandidate(applied: applied, undoTarget: nil).keepingHeadlineChoices(of: current)
+        let candidate = draft.reconcilingArrangement(previous: applied).keepingHeadlineChoices(of: current)
         #expect(Self.choices(candidate) == [.claude(.fiveHour), nil])
         #expect(candidate.account(id: "acc-codex")?.displayName == "ChatGPT Pro")
         #expect(!candidate.needsRefresh(comparedTo: current))

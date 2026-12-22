@@ -34,6 +34,31 @@ import Testing
         #expect(ConfigurationLogText.notReverted([]) == nil)
     }
 
+    /// Which lines an applied change leaves, in order: what an undo kept is
+    /// told even when nothing had to be written (FR-005), the conflicts and
+    /// the save only when the file changed (FR-003, FR-018).
+    @Test func theLinesOfAnAppliedChange() {
+        func lines(conflicts: [String] = [], notReverted: [String] = [], written: Bool) -> [String] {
+            ConfigurationLogText.lines(for: SettingsResult(before: config(), configuration: config(), conflicts: conflicts,
+                                                           notReverted: notReverted, written: written), refresh: .local)
+        }
+        let saved = ConfigurationLogText.saved(config(), refresh: .local)
+        let conflict = "changed in the file and in settings, kept the settings value: levelColor"
+        let kept = "not reverted by undo, changed in the file since: displayDirection"
+        #expect(lines(written: true) == [saved])
+        #expect(lines(conflicts: ["levelColor"], notReverted: ["displayDirection"], written: true) == [kept, conflict, saved])
+        #expect(lines(notReverted: ["displayDirection"], written: false) == [kept])
+        #expect(lines(written: false).isEmpty)
+    }
+
+    /// A refused change that is lost with the window names the kind of
+    /// problem only: a message can hold a setting's value (FR-021).
+    @Test func theLineOfAChangeLostWithTheWindow() {
+        #expect(ConfigurationLogText.droppedWithWindow(ConfigurationError(kind: .sessionDirectoryEntry, message: "~/secret is refused"))
+                == "settings change not applied, dropped with the window: sessionDirectoryEntry")
+        #expect(ConfigurationLogText.droppedWithWindow(CocoaError(.fileWriteOutOfSpace)) == "settings change not applied, dropped with the window: write failed")
+    }
+
     @Test func atMostTwentyNames() {
         let names = (10..<30).map { "group \($0)" }
         #expect(ConfigurationLogText.conflicts(names)?.hasSuffix("group 28, group 29") == true)

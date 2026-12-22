@@ -309,19 +309,6 @@ extension Configuration {
         return result
     }
 
-    /// The configuration Settings applies for this draft (spec 008 FR-004a
-    /// to FR-008, FR-014): the placement rules run against the state the
-    /// user last saw, and groups without members are kept (spec 009 FR-002).
-    /// That state is the configuration an undo just restored, when there is
-    /// one, and otherwise the last applied configuration. An undo target
-    /// applied unchanged passes through as it is (step 0 of
-    /// `reconcilingArrangement`), and an edit made right after an undo is
-    /// never judged against the undone state, so Undo restores exactly the
-    /// previous order.
-    public func settingsCandidate(applied: Configuration, undoTarget: Configuration?) -> Configuration {
-        reconcilingArrangement(previous: undoTarget ?? applied)
-    }
-
     /// The entries and the members of every group, ignoring order: what the
     /// no-op check of `reconcilingArrangement` compares.
     private var arrangementStructure: ArrangementStructure {

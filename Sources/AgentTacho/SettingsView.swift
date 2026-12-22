@@ -98,9 +98,10 @@ struct SettingsView: View {
             if session.retriesAfterRefresh(problemShown: problem != nil, applyPending: pendingApply != nil) { applyNow() }
         }
         // A change that is refused now is lost with the window; the retry
-        // after a refresh must not write it later.
+        // after a refresh must not write it later. The line under the tabs is
+        // gone too, so the log tells.
         .onDisappear {
-            applyNow()
+            if let error = applyNow() { model.logDroppedSettingsChange(error) }
             session.discardEdits()
             problem = nil
         }
@@ -116,22 +117,24 @@ struct SettingsView: View {
         }
     }
 
-    private func applyNow() {
+    /// Returns the error of a refused change.
+    @discardableResult
+    private func applyNow() -> (any Error)? {
         pendingApply?.cancel()
         pendingApply = nil
         session.takeOver(model.configurationState)
         guard let change = session.change() else {
             problem = nil
-            return
+            return nil
         }
         do {
             let result = try model.saveConfiguration(change)
             if let step = session.saved(result) { registerUndo(step) }
             problem = nil
-        } catch let error as ConfigurationError {
-            problem = error.message
+            return nil
         } catch {
-            problem = error.localizedDescription
+            problem = (error as? ConfigurationError)?.message ?? error.localizedDescription
+            return error
         }
     }
 

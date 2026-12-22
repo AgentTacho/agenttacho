@@ -9,14 +9,14 @@ public struct SettingsSession: Equatable, Sendable {
     public var draft: Configuration
     /// The window's starting point: the configuration it last loaded or
     /// saved.
-    public private(set) var applied: Configuration
+    private(set) var applied: Configuration
     /// The starting point is the placeholder configuration (FR-004).
-    public private(set) var appliedIsPlaceholder: Bool
+    private(set) var appliedIsPlaceholder: Bool
     /// Undone steps that are not written yet, oldest first (FR-005).
     public private(set) var undos: [UndoStep] = []
     /// Conflicts found while taking over a hand edit, logged by the save
     /// that applies them (FR-004).
-    public private(set) var carriedConflicts: Set<String> = []
+    private(set) var carriedConflicts: Set<String> = []
 
     public init(state: ConfigStore.State) {
         draft = state.configuration
@@ -26,18 +26,20 @@ public struct SettingsSession: Equatable, Sendable {
 
     /// What the user saw before the current edit: the starting point with
     /// the waiting undos reverted.
-    public var shown: Configuration { Self.reverting(undos, in: applied) }
+    var shown: Configuration { ConfigurationMerge.reverting(undos, in: applied).configuration }
 
     /// What the window wants: the draft with the placement rules judged
-    /// against the state the user last saw (spec 008 FR-004a to FR-008,
-    /// FR-014), and without a headline choice of its own (spec 027 FR-010).
-    public var candidate: Configuration {
-        draft.settingsCandidate(applied: applied, undoTarget: undos.isEmpty ? nil : shown)
-            .keepingHeadlineChoices(of: applied)
+    /// against the state the user last saw (spec 008 FR-004a to FR-008),
+    /// never against an undone one, so Undo restores exactly the previous
+    /// order (spec 008 FR-014). Groups without members are kept (spec 009
+    /// FR-002), and the headline choice is not the window's (spec 027
+    /// FR-010).
+    var candidate: Configuration {
+        draft.reconcilingArrangement(previous: shown).keepingHeadlineChoices(of: applied)
     }
 
     /// True when there is something to write: an edit or a waiting undo.
-    public var hasChanges: Bool {
+    var hasChanges: Bool {
         !undos.isEmpty || !ConfigurationMerge.isSame(candidate, shown)
     }
 
@@ -111,11 +113,5 @@ public struct SettingsSession: Equatable, Sendable {
     /// applied early.
     public func retriesAfterRefresh(problemShown: Bool, applyPending: Bool) -> Bool {
         problemShown && !applyPending
-    }
-
-    private static func reverting(_ undos: [UndoStep], in configuration: Configuration) -> Configuration {
-        undos.reduce(configuration) {
-            ConfigurationMerge.merge(base: $1.after, window: $1.before, file: $0, policy: .fileWins).configuration
-        }
     }
 }

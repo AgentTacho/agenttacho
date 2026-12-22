@@ -506,6 +506,52 @@ func makeTempDirectory(_ name: String) throws -> URL {
         #expect(loaded.accounts.count == 2)
     }
 
+    /// The same after a valid read: the date is the one already loaded, but
+    /// the failed read in between keeps the error until the file can be read
+    /// (spec 050 FR-006).
+    @Test func aFileThatBecameUnreadableStaysAnErrorWithoutANewDate() throws {
+        let (store, file, dir) = try loadedStore("store-unreadable-later", Self.settingsBase())
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let change = SettingsChange(base: store.current, window: Self.changed(store.current) { $0.refreshIntervalSeconds = 600 })
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+        #expect(throws: ConfigurationError.self) { try store.applySettings(change) }
+        #expect(store.load().1?.kind == .io)
+        #expect(store.load().1?.kind == .io)
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        #expect(store.load().1 == nil)
+        #expect(try store.applySettings(change).written)
+    }
+
+    /// A folder that cannot be searched hides whether there is a file, so it
+    /// is a broken file, not a missing one: the placeholder stands in and
+    /// nothing is created (spec 050 FR-006, FR-007).
+    @Test func aFileThatCannotBeLookedUpIsBrokenNotMissing() throws {
+        let dir = try makeTempDirectory("store-unsearchable")
+        let folder = dir.appendingPathComponent("locked")
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("config.json")
+        try Data(currentExampleJSON.utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path)
+        let store = ConfigStore(fileURL: file)
+        #expect(store.load().1?.kind == .io)
+        #expect(store.state.isPlaceholder)
+        #expect(throws: ConfigurationError.self) {
+            try store.applySettings(SettingsChange(base: store.current, window: Self.changed(store.current) { $0.refreshIntervalSeconds = 600 },
+                                                   baseIsPlaceholder: true))
+        }
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        #expect(try Data(contentsOf: file) == Data(currentExampleJSON.utf8))
+        #expect(store.load().1 == nil)
+        #expect(!store.state.isPlaceholder)
+        #expect(store.current.accounts.count == 2)
+    }
+
     /// Config.json as a link: an edit of the target is noticed, and a save
     /// writes the target and keeps the link (spec 050 FR-001).
     @Test func aSymbolicLinkIsFollowedAndKept() throws {
@@ -717,6 +763,23 @@ func makeTempDirectory(_ name: String) throws -> URL {
         #expect(saved.account(id: "hand") != nil)
         #expect(saved == result.configuration)
         #expect(store.current == result.configuration)
+    }
+
+    /// SC-001 in the file: each top-level setting changed by hand and the
+    /// next one in Settings.
+    @Test func everySettingChangedByHandSurvivesASettingsChange() throws {
+        let base = Self.settingsBase()
+        let all = (ConfigurationMergeTests.settings + ConfigurationMergeTests.lists)
+        for (index, byHand) in all.enumerated() {
+            let inSettings = all[(index + 1) % all.count]
+            let (store, file, dir) = try loadedStore("apply-pairs", base)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            try writeByHand(Self.changed(base, byHand.one), to: file)
+            let result = try store.applySettings(SettingsChange(base: base, window: Self.changed(base, inSettings.one)))
+            let both = Self.changed(Self.changed(base, byHand.one), inSettings.one)
+            #expect(result.conflicts.isEmpty, "\(byHand.key) by hand, \(inSettings.key) in Settings")
+            #expect(try ConfigurationMerge.isSame(onDisk(file), both), "\(byHand.key) by hand, \(inSettings.key) in Settings")
+        }
     }
 
     /// US1 scenarios 3 and 4: the Settings value wins and is named, and
