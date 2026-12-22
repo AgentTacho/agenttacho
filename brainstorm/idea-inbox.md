@@ -1424,3 +1424,12 @@ Suggested next five: pick from the 3-star entries (explicit-group-management mov
 - **Summary**: The opening's decision, and with it the New Year greeting row, is taken when the panel becomes key, after it was ordered front with its previous layout, so a greeting opening may grow the panel by 28 pt in its first frame.
 
 > FR-022 says the dropdown never resizes while open; check by hand with the newyear preview and either accept it or soften FR-022 to "after the first frame".
+
+### waiting-edit-on-missing-file
+
+- **Source**: deep-review
+- **Date**: 2026-12-22
+- **Reference**: 050-review-findings-sweep
+- **Summary**: An edit in Settings that was refused because of a broken file is also applied when the user moves that file away: the next refresh writes a new config.json from the last valid configuration without another action by the user.
+
+> Spec 050 FR-006 names the first refresh at which the file is valid, while its edge case for a missing file lets a Settings change write it. Decide whether a waiting edit should wait for a valid file.
