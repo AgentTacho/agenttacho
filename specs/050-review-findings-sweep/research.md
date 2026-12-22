@@ -1,0 +1,75 @@
+# Research: Settings and Reminders Are Never Lost Silently
+
+All unknowns were answered from the code at `1b6c304c`; there is no new technology.
+
+## R1. How to combine the window and the file
+
+**Decision**: a three-way merge per top-level field with a base: equal to the base on one side means the other side's value is taken; different on both sides is a conflict that a policy decides. Accounts, groups and manual prices merge per entry by `id` or `model`.
+
+**Rationale**: `ConfigStore.update { ... }` already solves this for one field (headline click). A list of field descriptors (name, equality, copy) covers all fields; a test compares the list with the stored properties of `Configuration` through `Mirror`, so a new field cannot be forgotten.
+
+**Alternatives considered**: merging the JSON objects (would keep unknown keys, but conflicts and validation need the typed model, and spec 001's contract says only known keys are written); refusing to save when the file changed (loses the user's time and gives them a conflict to solve by hand).
+
+## R2. Undo
+
+**Decision**: an undo step stores the pair (`before`, `after`): the file's configuration right before the write with waiting undos applied, and the configuration written. Reverting merges with base `after`, window `before`, and the policy "file wins". Steps waiting to be applied are kept in order, so two quick undos both count.
+
+**Rationale**: today the step stores only the whole previous configuration, which would remove hand edits made since. Taking `before` from the merged file instead of from the window keeps hand edits that were merged in by the same save.
+
+**Alternatives considered**: clearing the undo stack on a hand edit (simple, but Undo silently stops working).
+
+## R3. Order
+
+**Decision**: if the file's order equals the base's, the window's order is taken as it is (this keeps today's results without hand edits, and exact Undo). Otherwise, if the user reordered in the window, the window's order wins; if not, the file's order is the base and `reconcilingArrangement(previous: file)` places the window's additions, moves and removals. "Reordered" compares the relative order of entries present in both; for members, of accounts in the same group in both.
+
+**Rationale**: `reconcilingArrangement` already implements spec 008 FR-005 to FR-008 and spec 009 FR-011; calling it with the file as `previous` gives these rules for the merged configuration. A plain field comparison would treat every added account as a reorder.
+
+## R4. Reading the file reliably
+
+**Decision**: `loadLocked(force:)`. Without `force` the modification date shortcut stays, but only when the last read succeeded. With `force` (Settings change, headline click) the bytes are always read; when they equal the bytes last read or written and there is no error, the known configuration is returned without notes. Paths go through the link's target; a link without a target is a broken file.
+
+**Rationale**: the shortcut stores the date before reading, so a file that became readable without an edit stays broken forever. Comparing bytes avoids repeated load notes on every Settings change.
+
+**Alternatives considered**: `DispatchSource` file watching (immediate pick-up, but a new mechanism with its own failure modes; the refresh already picks up edits).
+
+## R5. The placeholder configuration
+
+**Decision**: `ConfigStore` exposes `state` (configuration and `isPlaceholder`) read under one lock. The flag is set when `makeDefault` stands in for a broken file and cleared by the first valid read or write. A missing file at first launch is not a placeholder: the default is written and is the user's configuration.
+
+**Uses**: the login item is reconciled at the first non-preliminary snapshot with `isPlaceholder == false`; the reminder tracker keeps records of unknown accounts while it is true; the session drops edits to entries of the placeholder when the first valid configuration arrives, in whichever call that happens.
+
+## R6. Retrying a refused change
+
+**Decision**: while the window shows a problem, every published refresh result triggers another apply attempt. Nothing is written when it fails again.
+
+**Rationale**: covers a repaired file, a corrected pattern and a combination that became valid, without a separate trigger for each. `onChange(of: model.configuration)` alone would miss a file repaired to the same content.
+
+## R7. What decides which records count
+
+**Decision**: a value `RecordSources` built from the configuration: the OpenCode directories, and per account id the account type, harness, effective main directory, trimmed additional directories, session kind, effective condition and custom marker. The coordinator keeps the last one and discards all budgets' observations when it differs, through the same path as a price change.
+
+**Rationale**: `needsRefresh` contains more (interval, week fallback, live limits, budgets), which must not discard. A separate small value states the rule in one place and is easy to test. Accounts are compared by id, not by position, because attribution does not depend on list order.
+
+## R8. Earlier window end
+
+**Decision**: `WindowChange.older` becomes a re-baseline for the subscription scope and stays ignored for the Codex scope. The tracker only sees entries with a successful status (`entry.state.isOk`) for Claude, so stale or saved values cannot cause a re-baseline.
+
+**Consequence**: switching back to the first login is a later end, which is a window reset (spec 015 FR-001) and can notify again. The spec accepts this.
+
+## R9. When a reminder is delivered
+
+**Decision**: the tracker keeps three sets: `delivered` (persisted), `attempted` (this run) and `waiting` (emitted, no outcome yet). The presenter reports an outcome per alert: accepted, failed or switched off. Only `accepted` and `switched off` reach `delivered`. When the tracker sees the switch off (snapshot or saved configuration), it settles all waiting steps and emits an event that removes them from the queue.
+
+**Rationale**: `UNUserNotificationCenter.add` reports acceptance in its completion handler; that is the closest observable point to "shown". The tracker stays pure; the presenter only maps system results to outcomes.
+
+**Alternatives considered**: persisting the queue (more state, same result, because the next launch emits the step again anyway).
+
+## R10. Log notes of the trackers
+
+**Decision**: the threshold and credential trackers collect notes and hand them out once with `takeNotes()`, like `ConfigStore.takeLoadNotes()`. Their event types stay as they are.
+
+**Rationale**: a silent decision has no notification; adding it to the event enums would force every consumer to handle non-events.
+
+## R11. Lines without data
+
+**Decision**: in the coordinator's existing loops, an owner without an entry logs `<label> (<period>): no data` instead of being skipped. Label and period are the ones of the normal line.
