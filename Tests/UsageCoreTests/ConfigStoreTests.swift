@@ -486,6 +486,179 @@ func makeTempDirectory(_ name: String) throws -> URL {
         #expect(after == before)
     }
 
+    // MARK: Reading reliably (spec 050 FR-001, FR-006, research R4)
+
+    /// A file whose permissions were fixed is read again although its
+    /// modification date did not change (spec 050 FR-006).
+    @Test func aFileThatBecameReadableIsReadWithoutANewDate() throws {
+        let dir = try makeTempDirectory("store-readable")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("config.json")
+        try Data(currentExampleJSON.utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+        let store = ConfigStore(fileURL: file)
+        #expect(store.load().1?.kind == .io)
+        #expect(store.load().1 != nil)
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        let (loaded, error) = store.load()
+        #expect(error == nil)
+        #expect(loaded.accounts.count == 2)
+    }
+
+    /// Config.json as a link: an edit of the target is noticed, and a save
+    /// writes the target and keeps the link (spec 050 FR-001).
+    @Test func aSymbolicLinkIsFollowedAndKept() throws {
+        let dir = try makeTempDirectory("store-link")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let target = dir.appendingPathComponent("dotfiles/tacho.json")
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(currentExampleJSON.utf8).write(to: target)
+        let file = dir.appendingPathComponent("config.json")
+        // Relative, as `ln -s` and dotfile managers write it.
+        try FileManager.default.createSymbolicLink(atPath: file.path, withDestinationPath: "dotfiles/tacho.json")
+        let store = ConfigStore(fileURL: file)
+        #expect(store.load().1 == nil)
+
+        try Data(Self.exampleWithInterval(600).utf8).write(to: target)
+        try bumpModificationDate(target)
+        var config = store.load().0
+        #expect(config.refreshIntervalSeconds == 600)
+
+        config.refreshIntervalSeconds = 900
+        try store.save(config)
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: file.path) == "dotfiles/tacho.json")
+        #expect(try decodeConfig(String(contentsOf: target, encoding: .utf8)).refreshIntervalSeconds == 900)
+
+        _ = try store.update { $0.settingHeadline(.claude(.fiveHour), accountId: "acc-max") }
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: file.path) == "dotfiles/tacho.json")
+        #expect(try String(contentsOf: target, encoding: .utf8).contains("headlineWindow"))
+    }
+
+    /// A link pointed to another file with the same date counts as changed
+    /// (spec 050 FR-001).
+    @Test func aRetargetedLinkIsReadAgain() throws {
+        let dir = try makeTempDirectory("store-retarget")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let first = dir.appendingPathComponent("a.json"), second = dir.appendingPathComponent("b.json")
+        try Data(currentExampleJSON.utf8).write(to: first)
+        try Data(Self.exampleWithInterval(600).utf8).write(to: second)
+        let date = Date(timeIntervalSince1970: 1)
+        for url in [first, second] {
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        }
+        let file = dir.appendingPathComponent("config.json")
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: first)
+        let store = ConfigStore(fileURL: file)
+        #expect(store.load().0.refreshIntervalSeconds == 300)
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: second)
+        #expect(store.load().0.refreshIntervalSeconds == 600)
+    }
+
+    /// A link without a target is a broken file: nothing is created (spec
+    /// 050, Terms, FR-006).
+    @Test func aDanglingLinkAtLaunchCreatesNothing() throws {
+        let dir = try makeTempDirectory("store-dangling")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("config.json")
+        let target = dir.appendingPathComponent("gone.json")
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: target)
+        let store = ConfigStore(fileURL: file)
+        #expect(store.load().1?.kind == .io)
+        #expect(store.state.isPlaceholder)
+        #expect(throws: ConfigurationError.self) { _ = try store.update { $0.settingHeadline(.claude(.fiveHour), accountId: "acc-max") } }
+        #expect(!FileManager.default.fileExists(atPath: target.path))
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: file.path) == target.path)
+
+        try Data(currentExampleJSON.utf8).write(to: target)
+        #expect(store.load().1 == nil)
+        #expect(!store.state.isPlaceholder)
+    }
+
+    /// A click reads the bytes whatever the date says; unchanged bytes hand
+    /// out no load notes again, and neither does the next refresh, although
+    /// the date is new (research R4).
+    @Test func aForcedReadOfUnchangedBytesHandsOutNoNotesAgain() throws {
+        let dir = try makeTempDirectory("store-forced")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("config.json")
+        try Data(contractExampleJSON.utf8).write(to: file)
+        let store = ConfigStore(fileURL: file)
+        _ = store.load()
+        #expect(!store.takeLoadNotes().isEmpty)
+
+        try bumpModificationDate(file)
+        #expect(try store.update { $0 } == nil)
+        #expect(store.takeLoadNotes().isEmpty)
+        _ = store.load()
+        #expect(store.takeLoadNotes().isEmpty)
+    }
+
+    /// A click sees an edit that kept the modification date (spec 050
+    /// FR-006, research R4).
+    @Test func aForcedReadSeesAnEditWithTheSameDate() throws {
+        let dir = try makeTempDirectory("store-same-date")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("config.json")
+        try Data(currentExampleJSON.utf8).write(to: file)
+        let store = ConfigStore(fileURL: file)
+        _ = store.load()
+        let date = try #require(try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date)
+        try Data(Self.exampleWithInterval(600).utf8).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+        #expect(try store.update { $0.settingHeadline(.claude(.fiveHour), accountId: "acc-max") }?.refreshIntervalSeconds == 600)
+    }
+
+    // MARK: Placeholder configuration (spec 050 FR-007, research R5)
+
+    @Test func aFileBrokenAtLaunchIsAPlaceholderUntilTheFirstValidRead() throws {
+        let dir = try makeTempDirectory("store-placeholder")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("config.json")
+        try Data("{ not json".utf8).write(to: file)
+        let store = ConfigStore(fileURL: file, makeDefault: { ConfigStore.makeDefault(hasDefaultCredentials: true) })
+        #expect(store.load().1 != nil)
+        #expect(store.state.isPlaceholder)
+        #expect(store.state.configuration.accounts.count == 1)
+
+        try Data(currentExampleJSON.utf8).write(to: file)
+        #expect(store.load().1 == nil)
+        #expect(!store.state.isPlaceholder)
+        #expect(store.state.configuration == store.current)
+
+        // Broken later on: the last valid configuration is the user's.
+        try Data("{ not json".utf8).write(to: file)
+        try bumpModificationDate(file)
+        #expect(store.load().1 != nil)
+        #expect(!store.state.isPlaceholder)
+    }
+
+    @Test func aMissingFileAtFirstLaunchIsNoPlaceholder() throws {
+        let dir = try makeTempDirectory("store-first-launch")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ConfigStore(fileURL: dir.appendingPathComponent("config.json"))
+        #expect(store.load().1 == nil)
+        #expect(!store.state.isPlaceholder)
+    }
+
+    @Test func aFileBrokenAtLaunchAndThenDeletedStaysAPlaceholder() throws {
+        let dir = try makeTempDirectory("store-placeholder-deleted")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("config.json")
+        try Data("{ not json".utf8).write(to: file)
+        let store = ConfigStore(fileURL: file)
+        _ = store.load()
+        try FileManager.default.removeItem(at: file)
+        #expect(store.load().1 != nil)
+        #expect(store.state.isPlaceholder)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+    static func exampleWithInterval(_ seconds: Int) -> String {
+        currentExampleJSON.replacingOccurrences(of: "\"refreshIntervalSeconds\": 300", with: "\"refreshIntervalSeconds\": \(seconds)")
+    }
+
     private func bumpModificationDate(_ file: URL, by seconds: TimeInterval = 2) throws {
         let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
         let mtime = attrs[.modificationDate] as! Date

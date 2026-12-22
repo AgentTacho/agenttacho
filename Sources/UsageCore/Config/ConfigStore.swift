@@ -9,7 +9,17 @@ public final class ConfigStore: @unchecked Sendable {
 
     private var lastValid: Configuration?
     private var lastError: ConfigurationError?
+    /// The bytes last read successfully or written, so a forced read of an
+    /// unchanged file neither decodes it nor hands out its notes again
+    /// (spec 050 research R4).
+    private var lastBytes: Data?
     private var loadedModificationDate: Date?
+    /// The file the date belongs to: a symbolic link may point elsewhere
+    /// since (spec 050 FR-001).
+    private var loadedPath: String?
+    /// True while the default stands in for a file that was already broken
+    /// at launch (spec 050 FR-007, research R5).
+    private var isPlaceholder = false
     /// Notes of the most recent successful file read, not yet handed out
     /// (spec 012 FR-003).
     private var pendingLoadNotes: [String] = []
@@ -25,9 +35,30 @@ public final class ConfigStore: @unchecked Sendable {
         return lastValid ?? Configuration.default
     }
 
+    /// The configuration in effect, and whether it only stands in for a
+    /// file that was broken at launch and has not been read successfully
+    /// since (spec 050 FR-007, "placeholder configuration").
+    public struct State: Equatable, Sendable {
+        public var configuration: Configuration
+        public var isPlaceholder: Bool
+
+        public init(configuration: Configuration, isPlaceholder: Bool) {
+            self.configuration = configuration
+            self.isPlaceholder = isPlaceholder
+        }
+    }
+
+    /// `current` together with the placeholder flag, read under one lock
+    /// (spec 050 research R5).
+    public var state: State {
+        lock.lock(); defer { lock.unlock() }
+        return State(configuration: lastValid ?? Configuration.default, isPlaceholder: isPlaceholder)
+    }
+
     /// Returns the last valid configuration plus the error of the most recent
     /// failed read, if any. Re-reads the file only when its modification date
-    /// changed. Creates the default file when none exists (FR-034).
+    /// changed or the last read failed (spec 050 FR-006). Creates the default
+    /// file when none exists (FR-034).
     public func load() -> (Configuration, ConfigurationError?) {
         lock.lock(); defer { lock.unlock() }
         return loadLocked()
@@ -43,70 +74,140 @@ public final class ConfigStore: @unchecked Sendable {
     /// under the lock and must not call into the store.
     public func update(_ change: (Configuration) -> Configuration) throws -> Configuration? {
         lock.lock(); defer { lock.unlock() }
-        let (config, error) = loadLocked()
+        let (config, error) = loadLocked(force: true)
         if let error { throw error }
         let updated = change(config)
         guard updated != config else { return nil }
         try updated.validate()
         try write(updated)
-        lastValid = updated
-        lastError = nil
-        loadedModificationDate = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.modificationDate] as? Date) ?? nil
         return updated
     }
 
-    private func loadLocked() -> (Configuration, ConfigurationError?) {
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: fileURL.path) else {
-            if lastValid == nil {
-                let config = makeDefaultConfiguration()
-                lastValid = config
-                do {
-                    try write(config)
-                    lastError = nil
-                } catch let error as ConfigurationError {
-                    lastError = error
-                } catch {
-                    lastError = ConfigurationError(kind: .io, message: "Could not write default configuration: \(error.localizedDescription)")
-                }
-            } else {
-                lastError = ConfigurationError(kind: .io, message: "Configuration file \(fileURL.path) is missing; keeping the last valid configuration.")
-            }
-            return (lastValid ?? Configuration.default, lastError)
+    /// Reads the file when needed (spec 050 research R4). Without `force`
+    /// an unchanged modification date is enough to keep the configuration,
+    /// but only after a successful read. With `force` the bytes are always
+    /// read; bytes that are known already change nothing but the date.
+    private func loadLocked(force: Bool = false) -> (Configuration, ConfigurationError?) {
+        let url: URL
+        switch locate() {
+        case .missing: return missingLocked()
+        case .broken(let error): return failedLocked(error)
+        case .file(let target): url = target
         }
 
-        let modificationDate = (try? fm.attributesOfItem(atPath: fileURL.path)[.modificationDate] as? Date) ?? nil
+        let modificationDate = Self.modificationDate(of: url)
         // Attribute round trips through the file system can lose sub-microsecond
         // precision, so compare with a small tolerance instead of exact equality.
-        if let loaded = loadedModificationDate, let current = modificationDate,
-           abs(loaded.timeIntervalSinceReferenceDate - current.timeIntervalSinceReferenceDate) < 0.0001,
-           lastValid != nil {
-            return (lastValid!, lastError)
+        if !force, lastError == nil, let lastValid, loadedPath == url.path,
+           let loaded = loadedModificationDate, let current = modificationDate,
+           abs(loaded.timeIntervalSinceReferenceDate - current.timeIntervalSinceReferenceDate) < 0.0001 {
+            return (lastValid, nil)
         }
-        loadedModificationDate = modificationDate
 
         do {
-            let data = try Data(contentsOf: fileURL)
+            let data = try Data(contentsOf: url)
+            if force, lastError == nil, let lastValid, data == lastBytes {
+                loadedModificationDate = modificationDate
+                loadedPath = url.path
+                return (lastValid, nil)
+            }
             let notes = ConfigurationLoadNotes()
             let decoder = JSONDecoder()
             decoder.userInfo[ConfigurationLoadNotes.userInfoKey] = notes
             let config = try decoder.decode(Configuration.self, from: data)
             try config.validate()
-            lastValid = config
-            lastError = nil
             // Kept only when the whole file decodes and validates (spec 012 FR-003).
             pendingLoadNotes = notes.notes
+            accept(config, bytes: data, date: modificationDate, path: url.path)
+            return (config, nil)
+        } catch let error as ConfigurationError {
+            return failedLocked(error)
+        } catch let error as DecodingError {
+            return failedLocked(ConfigurationError(kind: .decoding, message: "Configuration file could not be decoded: \(Self.describe(error))"))
+        } catch {
+            return failedLocked(ConfigurationError(kind: .io, message: "Configuration file could not be read: \(error.localizedDescription)"))
+        }
+    }
+
+    /// Nothing at the path: the default is created before any load, and
+    /// afterwards the last valid configuration is kept (FR-034).
+    private func missingLocked() -> (Configuration, ConfigurationError?) {
+        if let lastValid {
+            lastError = ConfigurationError(kind: .io, message: "Configuration file \(fileURL.path) is missing; keeping the last valid configuration.")
+            return (lastValid, lastError)
+        }
+        let config = makeDefaultConfiguration()
+        lastValid = config
+        do {
+            try write(config)
         } catch let error as ConfigurationError {
             lastError = error
-        } catch let error as DecodingError {
-            lastError = ConfigurationError(kind: .decoding, message: "Configuration file could not be decoded: \(Self.describe(error))")
         } catch {
-            lastError = ConfigurationError(kind: .io, message: "Configuration file could not be read: \(error.localizedDescription)")
+            lastError = ConfigurationError(kind: .io, message: "Could not write default configuration: \(error.localizedDescription)")
         }
-        if lastValid == nil {
-            lastValid = makeDefaultConfiguration()
+        return (config, lastError)
+    }
+
+    /// A broken file: the last valid configuration stays in effect, or the
+    /// placeholder when there is none (spec 050 FR-006, FR-007).
+    private func failedLocked(_ error: ConfigurationError) -> (Configuration, ConfigurationError?) {
+        lastError = error
+        if let lastValid { return (lastValid, error) }
+        let config = makeDefaultConfiguration()
+        lastValid = config
+        isPlaceholder = true
+        return (config, error)
+    }
+
+    /// Takes over what the file holds after a successful read or write.
+    private func accept(_ config: Configuration, bytes: Data, date: Date?, path: String) {
+        lastValid = config
+        lastError = nil
+        lastBytes = bytes
+        loadedModificationDate = date
+        loadedPath = path
+        isPlaceholder = false
+    }
+
+    /// What is at the configuration path (spec 050 data-model.md "File
+    /// states").
+    private enum Location {
+        case missing
+        case broken(ConfigurationError)
+        /// The file itself, or the target of a symbolic link.
+        case file(URL)
+    }
+
+    /// Follows a symbolic link to its target; a link without a target is a
+    /// broken file, not a missing one (spec 050, Terms, FR-001).
+    private func locate() -> Location {
+        let target = linkTarget()
+        if FileManager.default.fileExists(atPath: target.path) { return .file(target) }
+        var info = stat()
+        if lstat(fileURL.path, &info) != 0 {
+            // Anything but "no such file" hides whether there is one.
+            guard errno == ENOENT || errno == ENOTDIR else {
+                let reason = String(cString: strerror(errno))
+                return .broken(ConfigurationError(kind: .io, message: "Configuration file could not be read: \(reason)"))
+            }
+            return .missing
         }
-        return (lastValid!, lastError)
+        return .broken(ConfigurationError(kind: .io, message: "Configuration file \(fileURL.path) is a symbolic link whose target does not exist."))
+    }
+
+    /// The path behind any chain of symbolic links, or the file's own path.
+    /// The parts of a relative link are left to the file system to resolve.
+    private func linkTarget() -> URL {
+        var path = fileURL.path
+        for _ in 0..<32 {
+            guard let next = try? FileManager.default.destinationOfSymbolicLink(atPath: path) else { break }
+            path = next.hasPrefix("/") ? next : (path as NSString).deletingLastPathComponent + "/" + next
+        }
+        return URL(fileURLWithPath: path)
+    }
+
+    private static func modificationDate(of url: URL) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? nil
     }
 
     /// Returns and clears the notes of the most recent file read, for
@@ -126,18 +227,19 @@ public final class ConfigStore: @unchecked Sendable {
         try config.validateForSaving()
         lock.lock(); defer { lock.unlock() }
         try write(config)
-        lastValid = config
-        lastError = nil
-        loadedModificationDate = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.modificationDate] as? Date) ?? nil
     }
 
+    /// Writes the configuration atomically and takes it over. Behind a
+    /// symbolic link the target is written and the link stays (spec 050
+    /// FR-001).
     private func write(_ config: Configuration) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(config)
-        let directory = fileURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try data.write(to: fileURL, options: .atomic)
+        let target = linkTarget()
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: target, options: .atomic)
+        accept(config, bytes: data, date: Self.modificationDate(of: target), path: target.path)
     }
 
     /// The FR-034 default: refresh 300 s, Monday 00:00 fallback, and one

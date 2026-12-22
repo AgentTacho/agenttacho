@@ -10,14 +10,14 @@
 
 ## Phase 1: Setup
 
-- [ ] T001 Run `make test` on the untouched branch and note the number of tests as the baseline in the commit message of the first task (no file change; if it fails, stop and report)
+- [X] T001 Run `make test` on the untouched branch and note the number of tests as the baseline in the commit message of the first task (no file change; if it fails, stop and report)
 
 ## Phase 2: Foundational
 
 These parts of the store are used by all three stories.
 
-- [ ] T002 Read the file reliably in `Sources/UsageCore/Config/ConfigStore.swift` (FR-001 link rule, FR-006 re-read, research R4): `loadLocked(force:)` with `lastBytes`, no date shortcut after a failed read, reads and writes through a symbolic link's target, a link without a target is a broken file. `update` uses the forced read. Tests in `Tests/UsageCoreTests/ConfigStoreTests.swift`: permissions fixed without a new date, link target edited, save keeps the link, dangling link at launch creates nothing, a forced read of unchanged bytes hands out no load notes again and neither does the `load()` after it
-- [ ] T003 Add the placeholder state to `Sources/UsageCore/Config/ConfigStore.swift` (FR-007, research R5, data-model.md `ConfigStore.isPlaceholder` and `ConfigStore.state`). Tests in `Tests/UsageCoreTests/ConfigStoreTests.swift`: broken at launch sets it, the first valid read clears it, a missing file at first launch does not set it, broken at launch and then deleted keeps it. Correct the log text of the `makeDefault` closure in `Sources/AgentTacho/App.swift`, which says "no configuration file" for a broken one too
+- [X] T002 Read the file reliably in `Sources/UsageCore/Config/ConfigStore.swift` (FR-001 link rule, FR-006 re-read, research R4): `loadLocked(force:)` with `lastBytes`, no date shortcut after a failed read, reads and writes through a symbolic link's target, a link without a target is a broken file. `update` uses the forced read. Tests in `Tests/UsageCoreTests/ConfigStoreTests.swift`: permissions fixed without a new date, link target edited, save keeps the link, dangling link at launch creates nothing, a forced read of unchanged bytes hands out no load notes again and neither does the `load()` after it
+- [X] T003 Add the placeholder state to `Sources/UsageCore/Config/ConfigStore.swift` (FR-007, research R5, data-model.md `ConfigStore.isPlaceholder` and `ConfigStore.state`). Tests in `Tests/UsageCoreTests/ConfigStoreTests.swift`: broken at launch sets it, the first valid read clears it, a missing file at first launch does not set it, broken at launch and then deleted keeps it. Correct the log text of the `makeDefault` closure in `Sources/AgentTacho/App.swift`, which says "no configuration file" for a broken one too
 
 **Checkpoint**: the store reports what it runs on.
 

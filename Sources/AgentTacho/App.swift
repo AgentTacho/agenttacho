@@ -116,9 +116,11 @@ final class AppModel {
         let reader = SecurityToolCredentialReader(paths: paths)
         let store = ConfigStore(fileURL: paths.configFileURL, makeDefault: {
             // FR-034: first launch without a file gets a subscription account
-            // when the default keychain item exists.
+            // when the default keychain item exists. The same default stands
+            // in for a file that is broken at launch, without being written
+            // (spec 050 FR-006, FR-007).
             let hasCredentials = reader.hasDefaultCredential()
-            log.append(source: "config", message: "no configuration file, creating default (credentials found: \(hasCredentials))")
+            log.append(source: "config", message: "no configuration file that can be read, using the default (credentials found: \(hasCredentials))")
             return ConfigStore.makeDefault(hasDefaultCredentials: hasCredentials)
         })
         #endif
