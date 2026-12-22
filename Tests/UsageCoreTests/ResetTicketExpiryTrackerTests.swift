@@ -44,15 +44,25 @@ import Testing
             switch event {
             case .deliver(let alert): return "\(alert.accountId) \(alert.step.rawValue) \(alert.count)"
             case .suppressed(let alert): return "suppressed \(alert.accountId) \(alert.step.rawValue) \(alert.count)"
+            case .dropQueued(let alert): return "dropped \(alert.accountId) \(alert.step.rawValue) \(alert.count)"
             }
         }
     }
 
-    /// Observes `tickets` of acc-max at `expiry - remaining`.
+    /// Observes `tickets` of acc-max at `expiry - remaining`. The system
+    /// accepts every delivery (`outcome`), as with permission granted; nil
+    /// leaves them waiting.
     static func observe(_ tracker: inout ResetTicketExpiryTracker, remaining: TimeInterval, tickets: [ResetTicket]? = nil,
-                        config: Configuration = config()) -> [String] {
+                        config: Configuration = config(), outcome: ResetTicketOutcome? = .accepted) -> [String] {
         let at = expiry.addingTimeInterval(-remaining)
-        return steps(tracker.observe(snapshot: snapshot(claude: ["acc-max": tickets ?? Self.tickets(expiry)]), configuration: config, now: at))
+        let events = tracker.observe(snapshot: snapshot(claude: ["acc-max": tickets ?? Self.tickets(expiry)]), configuration: config,
+                                     isPlaceholder: false, now: at)
+        if let outcome { settle(&tracker, events, outcome) }
+        return steps(events)
+    }
+
+    static func settle(_ tracker: inout ResetTicketExpiryTracker, _ events: [ResetTicketExpiryEvent], _ outcome: ResetTicketOutcome) {
+        for case .deliver(let alert) in events { tracker.record(outcome, for: alert) }
     }
 
     @Test func farFromExpiryNothingIsDelivered() {
@@ -100,7 +110,7 @@ import Testing
     @Test func alertCarriesNameExpiryAndCount() {
         var tracker = ResetTicketExpiryTracker(store: InMemoryResetTicketNoticeStore())
         let events = tracker.observe(snapshot: Self.snapshot(claude: ["acc-max": Self.tickets(Self.expiry, Self.expiry)]),
-                                     configuration: Self.config(), now: Self.expiry.addingTimeInterval(-Self.day * 2))
+                                     configuration: Self.config(), isPlaceholder: false, now: Self.expiry.addingTimeInterval(-Self.day * 2))
         #expect(events == [.deliver(ResetTicketExpiryAlert(accountId: "acc-max", accountName: "Claude Max", step: .threeDays,
                                                            expiresAt: Self.expiry, count: 2))])
     }
@@ -130,14 +140,15 @@ import Testing
         let other = Self.claude("acc-other", name: "Other")
         let config = Self.config([Self.claude(), other])
         let soon = Self.now.addingTimeInterval(Self.hour)
-        _ = tracker.observe(snapshot: Self.snapshot(claude: ["acc-max": Self.tickets(soon), "acc-other": Self.tickets(soon)]),
-                            configuration: config, now: Self.now)
+        let events = tracker.observe(snapshot: Self.snapshot(claude: ["acc-max": Self.tickets(soon), "acc-other": Self.tickets(soon)]),
+                                     configuration: config, isPlaceholder: false, now: Self.now)
+        Self.settle(&tracker, events, .accepted)
         #expect(store.load().count == 4)
         // acc-other removed: its keys go.
-        _ = tracker.observe(snapshot: Self.snapshot(claude: ["acc-max": Self.tickets(soon)]), configuration: Self.config(), now: Self.now)
+        _ = tracker.observe(snapshot: Self.snapshot(claude: ["acc-max": Self.tickets(soon)]), configuration: Self.config(), isPlaceholder: false, now: Self.now)
         #expect(Set(store.load().map(\.accountId)) == ["acc-max"])
         // After the expiry time every key goes.
-        _ = tracker.observe(snapshot: Self.snapshot(), configuration: Self.config(), now: soon)
+        _ = tracker.observe(snapshot: Self.snapshot(), configuration: Self.config(), isPlaceholder: false, now: soon)
         #expect(store.load().isEmpty)
     }
 
@@ -147,7 +158,7 @@ import Testing
         let renamed = Self.config([Self.claude(name: "Renamed")])
         #expect(Self.observe(&tracker, remaining: 2 * Self.day - 60, config: renamed) == [])
         let events = tracker.observe(snapshot: Self.snapshot(claude: ["acc-max": Self.tickets(Self.expiry)]), configuration: renamed,
-                                     now: Self.expiry.addingTimeInterval(-Self.hour))
+                                     isPlaceholder: false, now: Self.expiry.addingTimeInterval(-Self.hour))
         guard case .deliver(let alert)? = events.first else {
             Issue.record("expected a delivery")
             return
@@ -159,7 +170,7 @@ import Testing
     @Test func preliminarySnapshotsAreSkipped() {
         var tracker = ResetTicketExpiryTracker(store: InMemoryResetTicketNoticeStore())
         let events = tracker.observe(snapshot: Self.snapshot(claude: ["acc-max": Self.tickets(Self.expiry)], preliminary: true),
-                                     configuration: Self.config(), now: Self.expiry.addingTimeInterval(-Self.hour))
+                                     configuration: Self.config(), isPlaceholder: false, now: Self.expiry.addingTimeInterval(-Self.hour))
         #expect(events.isEmpty)
         #expect(Self.observe(&tracker, remaining: Self.hour) == ["acc-max 24h 1"])
     }
@@ -168,7 +179,7 @@ import Testing
         var tracker = ResetTicketExpiryTracker(store: InMemoryResetTicketNoticeStore())
         let config = Self.config([Self.claude(), Self.claude("acc-max-2", name: "Same login")])
         let events = tracker.observe(snapshot: Self.snapshot(claude: ["acc-max": Self.tickets(Self.expiry), "acc-max-2": Self.tickets(Self.expiry)]),
-                                     configuration: config, now: Self.expiry.addingTimeInterval(-Self.day * 2))
+                                     configuration: config, isPlaceholder: false, now: Self.expiry.addingTimeInterval(-Self.day * 2))
         #expect(Self.steps(events) == ["acc-max 3d 1", "acc-max-2 3d 1"])
     }
 
@@ -177,7 +188,7 @@ import Testing
         let config = Self.config([Self.claude(), Self.codex()])
         let events = tracker.observe(snapshot: Self.snapshot(claude: ["acc-max": Self.tickets(Self.expiry)],
                                                              codex: ["acc-codex": Self.tickets(Self.expiry, Self.expiry)]),
-                                     configuration: config, now: Self.expiry.addingTimeInterval(-Self.hour))
+                                     configuration: config, isPlaceholder: false, now: Self.expiry.addingTimeInterval(-Self.hour))
         #expect(Self.steps(events) == ["acc-max 24h 1", "acc-codex 24h 2"])
     }
 
@@ -270,25 +281,25 @@ import Testing
     @Test func aChangedLoginIgnoresRefreshesThatStartedBefore() {
         var tracker = ResetTicketExpiryTracker(store: InMemoryResetTicketNoticeStore())
         let soon = T.tickets(T.now.addingTimeInterval(2 * T.day))
-        #expect(T.steps(tracker.observe(snapshot: Self.snapshot(at: T.now, claude: [:]), configuration: T.config(), now: T.now)) == [])
+        #expect(T.steps(tracker.observe(snapshot: Self.snapshot(at: T.now, claude: [:]), configuration: T.config(), isPlaceholder: false, now: T.now)) == [])
         let changedAt = T.now.addingTimeInterval(60)
-        tracker.configurationChanged(Self.moved("~/.claude-work"), now: changedAt)
+        #expect(tracker.configurationChanged(Self.moved("~/.claude-work"), now: changedAt).isEmpty)
         // A refresh that started before the change: the previous login's tickets.
         let stale = tracker.observe(snapshot: Self.snapshot(at: T.now, claude: ["acc-max": soon]),
-                                    configuration: Self.moved("~/.claude-work"), now: changedAt.addingTimeInterval(1))
+                                    configuration: Self.moved("~/.claude-work"), isPlaceholder: false, now: changedAt.addingTimeInterval(1))
         #expect(T.steps(stale) == [])
         // A refresh that started after it counts.
         let fresh = tracker.observe(snapshot: Self.snapshot(at: changedAt.addingTimeInterval(5), claude: ["acc-max": soon]),
-                                    configuration: Self.moved("~/.claude-work"), now: changedAt.addingTimeInterval(6))
+                                    configuration: Self.moved("~/.claude-work"), isPlaceholder: false, now: changedAt.addingTimeInterval(6))
         #expect(T.steps(fresh) == ["acc-max 3d 1"])
     }
 
     @Test func aSaveWithTheSameLoginSetsNoFence() {
         var tracker = ResetTicketExpiryTracker(store: InMemoryResetTicketNoticeStore())
-        _ = tracker.observe(snapshot: Self.snapshot(at: T.now), configuration: T.config(), now: T.now)
-        tracker.configurationChanged(T.config(), now: T.now.addingTimeInterval(60))
+        _ = tracker.observe(snapshot: Self.snapshot(at: T.now), configuration: T.config(), isPlaceholder: false, now: T.now)
+        #expect(tracker.configurationChanged(T.config(), now: T.now.addingTimeInterval(60)).isEmpty)
         let events = tracker.observe(snapshot: Self.snapshot(at: T.now, claude: ["acc-max": T.tickets(T.now.addingTimeInterval(2 * T.day))]),
-                                     configuration: T.config(), now: T.now.addingTimeInterval(61))
+                                     configuration: T.config(), isPlaceholder: false, now: T.now.addingTimeInterval(61))
         #expect(T.steps(events) == ["acc-max 3d 1"])
     }
 
@@ -297,10 +308,130 @@ import Testing
         let off = Account(id: "acc-codex", displayName: "ChatGPT Plus",
                           kind: .codexSubscription(CodexSubscriptionSettings(codexHome: "~/.codex", liveLimits: false)))
         let events = tracker.observe(snapshot: Self.snapshot(at: T.now, codex: ["acc-codex": T.tickets(T.now.addingTimeInterval(2 * T.day))]),
-                                     configuration: T.config([off]), now: T.now)
+                                     configuration: T.config([off]), isPlaceholder: false, now: T.now)
         #expect(T.steps(events) == [])
         let on = tracker.observe(snapshot: Self.snapshot(at: T.now, codex: ["acc-codex": T.tickets(T.now.addingTimeInterval(2 * T.day))]),
-                                 configuration: T.config([T.codex()]), now: T.now)
+                                 configuration: T.config([T.codex()]), isPlaceholder: false, now: T.now)
         #expect(T.steps(on) == ["acc-codex 3d 1"])
+    }
+}
+
+/// Spec 050 FR-014, FR-015 (amending spec 033 FR-014, FR-016): a step is
+/// recorded once the system accepted it, and tried again after the next
+/// launch until then. A second tracker on the same store is the relaunch.
+@Suite struct ResetTicketOutcomeTests {
+    typealias T = ResetTicketExpiryTrackerTests
+
+    /// US2 scenario 4: quit while the permission prompt is open.
+    @Test func anUnansweredReminderIsSentAfterTheNextLaunch() {
+        let store = InMemoryResetTicketNoticeStore()
+        var first = ResetTicketExpiryTracker(store: store)
+        #expect(T.observe(&first, remaining: 20 * T.hour, outcome: nil) == ["acc-max 24h 1"])
+        #expect(store.load().isEmpty)
+        #expect(T.observe(&first, remaining: 19 * T.hour, outcome: nil) == [])
+
+        var second = ResetTicketExpiryTracker(store: store)
+        #expect(T.observe(&second, remaining: 18 * T.hour) == ["acc-max 24h 1"])
+        // US2 scenario 5: accepted, so not again.
+        var third = ResetTicketExpiryTracker(store: store)
+        #expect(T.observe(&third, remaining: 17 * T.hour) == [])
+        // Expired by the next launch: gone.
+        var late = ResetTicketExpiryTracker(store: InMemoryResetTicketNoticeStore())
+        #expect(T.observe(&late, remaining: 0) == [])
+    }
+
+    /// US2 scenario 6: refused, whatever the reason: one attempt per run.
+    @Test func aRefusedReminderIsAttemptedOncePerRun() {
+        let store = InMemoryResetTicketNoticeStore()
+        for _ in 0..<3 {
+            var tracker = ResetTicketExpiryTracker(store: store)
+            #expect(T.observe(&tracker, remaining: 2 * T.day, outcome: .failed) == ["acc-max 3d 1"])
+            for hours in 1...5 {
+                #expect(T.observe(&tracker, remaining: 2 * T.day - Double(hours) * T.hour, outcome: .failed) == [])
+            }
+            #expect(store.load().isEmpty)
+        }
+    }
+
+    /// The 24-hour step takes the place of the 3-day one, whatever its
+    /// outcome; accepted, it records both.
+    @Test(arguments: [ResetTicketOutcome.accepted, .failed])
+    func theOneDayStepSettlesTheThreeDayStep(outcome: ResetTicketOutcome) {
+        let store = InMemoryResetTicketNoticeStore()
+        var tracker = ResetTicketExpiryTracker(store: store)
+        #expect(T.observe(&tracker, remaining: 2 * T.day, outcome: nil) == ["acc-max 3d 1"])
+        #expect(T.observe(&tracker, remaining: 20 * T.hour, outcome: outcome) == ["acc-max 24h 1"])
+        #expect(store.load().count == (outcome == .accepted ? 2 : 0))
+        // Nothing waits any more: turning the switch off drops nothing.
+        #expect(tracker.configurationChanged(T.config(notify: false), now: T.now).isEmpty)
+        // The clock went back into the 3-day range: not attempted again.
+        #expect(T.observe(&tracker, remaining: 2 * T.day) == [])
+    }
+
+    /// The 3-day step was never accepted: from 24 hours on only the 24-hour
+    /// one is sent.
+    @Test func aRelaunchInTheOneDayRangeSendsOnlyThatStep() {
+        let store = InMemoryResetTicketNoticeStore()
+        var first = ResetTicketExpiryTracker(store: store)
+        #expect(T.observe(&first, remaining: 2 * T.day, outcome: .failed) == ["acc-max 3d 1"])
+        var second = ResetTicketExpiryTracker(store: store)
+        #expect(T.observe(&second, remaining: 20 * T.hour) == ["acc-max 24h 1"])
+        #expect(store.load().count == 2)
+    }
+
+    /// Turned off while the step waits for permission: settled at that
+    /// moment, by a saved configuration or the next snapshot, and turning it
+    /// on again does not bring it back, not even after a relaunch.
+    @Test(arguments: [true, false])
+    func theSwitchTurnedOffSettlesAWaitingStep(bySave: Bool) {
+        let store = InMemoryResetTicketNoticeStore()
+        var tracker = ResetTicketExpiryTracker(store: store)
+        #expect(T.observe(&tracker, remaining: 2 * T.day, outcome: nil) == ["acc-max 3d 1"])
+        let off = T.config(notify: false)
+        if bySave {
+            #expect(T.steps(tracker.configurationChanged(off, now: T.now)) == ["dropped acc-max 3d 1"])
+        } else {
+            #expect(T.observe(&tracker, remaining: 2 * T.day - T.hour, config: off) == ["dropped acc-max 3d 1"])
+        }
+        #expect(store.load().count == 1)
+        #expect(tracker.configurationChanged(off, now: T.now).isEmpty)
+        #expect(T.observe(&tracker, remaining: 2 * T.day - 2 * T.hour) == [])
+        var second = ResetTicketExpiryTracker(store: store)
+        #expect(T.observe(&second, remaining: 2 * T.day - 3 * T.hour) == [])
+    }
+
+    /// The presenter finds the switch off when permission arrives.
+    @Test func anOutcomeOfSwitchedOffRecordsTheStep() {
+        let store = InMemoryResetTicketNoticeStore()
+        var tracker = ResetTicketExpiryTracker(store: store)
+        #expect(T.observe(&tracker, remaining: 20 * T.hour, outcome: .switchedOff) == ["acc-max 24h 1"])
+        #expect(store.load().count == 2)
+    }
+
+    /// A step that failed is not settled by the switch later: nothing waits.
+    @Test func aFailedStepIsNotSettledByTheSwitch() {
+        let store = InMemoryResetTicketNoticeStore()
+        var tracker = ResetTicketExpiryTracker(store: store)
+        _ = T.observe(&tracker, remaining: 2 * T.day, outcome: .failed)
+        #expect(tracker.configurationChanged(T.config(notify: false), now: T.now).isEmpty)
+        #expect(store.load().isEmpty)
+    }
+
+    /// FR-007: the user's accounts are missing on the placeholder
+    /// configuration, so their records stay; passed ones still go.
+    @Test func thePlaceholderConfigurationKeepsTheRecords() {
+        let store = InMemoryResetTicketNoticeStore()
+        var first = ResetTicketExpiryTracker(store: store)
+        #expect(T.observe(&first, remaining: 20 * T.hour) == ["acc-max 24h 1"])
+
+        var second = ResetTicketExpiryTracker(store: store)
+        let placeholder = T.config([T.claude("placeholder")])
+        let at = T.expiry.addingTimeInterval(-19 * T.hour)
+        _ = second.observe(snapshot: T.snapshot(), configuration: placeholder, isPlaceholder: true, now: at)
+        #expect(store.load().count == 2)
+        #expect(T.observe(&second, remaining: 18 * T.hour) == [])
+
+        _ = second.observe(snapshot: T.snapshot(), configuration: placeholder, isPlaceholder: true, now: T.expiry)
+        #expect(store.load().isEmpty)
     }
 }

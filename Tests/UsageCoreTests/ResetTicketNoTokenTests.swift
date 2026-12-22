@@ -80,7 +80,7 @@ import Testing
         var tracker = ResetTicketExpiryTracker(store: noticeStore)
         let snapshot = UsageSnapshot(generatedAt: clock.now(), window: context.window, windowSource: .fallback,
                                      subscriptions: subscriptions, codexLimits: limits)
-        let events = tracker.observe(snapshot: snapshot, configuration: configuration, now: clock.now())
+        let events = tracker.observe(snapshot: snapshot, configuration: configuration, isPlaceholder: false, now: clock.now())
         #expect(events.count == 2)
         let times = TimeText(format: .absolute, now: clock.now(), calendar: Calendar(identifier: .gregorian), locale: Locale(identifier: "en_US_POSIX"))
         var texts = [String(describing: subscriptions), String(describing: limits), String(describing: noticeStore.load())]

@@ -80,4 +80,19 @@ public enum ResetTicketExpiryEvent: Equatable, Sendable {
     /// The step fell due while the switch was off: only logged, and it
     /// counts as delivered.
     case suppressed(ResetTicketExpiryAlert)
+    /// The switch was turned off while the reminder may still wait for
+    /// permission: take it out of the queue (spec 050 FR-014).
+    case dropQueued(ResetTicketExpiryAlert)
+}
+
+/// What became of a reminder the tracker asked to deliver (spec 050 FR-014,
+/// FR-015, research R9).
+public enum ResetTicketOutcome: Equatable, Sendable {
+    /// The system accepted the notification.
+    case accepted
+    /// It did not reach the system: permission denied, an error, no app
+    /// bundle, or expired while it waited.
+    case failed
+    /// The switch was off when permission arrived.
+    case switchedOff
 }

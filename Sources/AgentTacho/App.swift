@@ -155,6 +155,12 @@ final class AppModel {
         self.notifications = NotificationPresenter(log: log, direction: { store.current.displayDirection },
                                                    notifyFreeResetExpiry: { store.current.notifyFreeResetExpiry })
 
+        // A reminder counts as delivered once the system accepted it (spec
+        // 050 FR-014).
+        notifications.onReminderOutcome = { [weak self] alert, outcome in
+            self?.resetTicketTracker.record(outcome, for: alert)
+        }
+
         startConsumingSnapshots()
         observeWake()
         observeClockChange()
@@ -344,8 +350,12 @@ final class AppModel {
             notifications.handle(credentialEvents)
         }
         // A changed login ignores the tickets of refreshes already running
-        // (spec 033 FR-014).
-        resetTicketTracker.configurationChanged(config)
+        // (spec 033 FR-014); the switch turned off settles the reminders
+        // that wait for permission (spec 050 FR-014).
+        let expiryEvents = resetTicketTracker.configurationChanged(config)
+        if !expiryEvents.isEmpty {
+            notifications.handle(expiryEvents)
+        }
         #endif
         updater.apply(automatic: config.checksForUpdates)
         if refresh {
@@ -655,7 +665,8 @@ final class AppModel {
         }
         // Free limit reset reminders, measured against the current clock;
         // the demo build sends none either (spec 033 FR-014, FR-018).
-        let expiryEvents = resetTicketTracker.observe(snapshot: snapshot, configuration: config, now: Date())
+        let expiryEvents = resetTicketTracker.observe(snapshot: snapshot, configuration: config,
+                                                      isPlaceholder: configurationState.isPlaceholder, now: Date())
         if !expiryEvents.isEmpty {
             notifications.handle(expiryEvents)
         }

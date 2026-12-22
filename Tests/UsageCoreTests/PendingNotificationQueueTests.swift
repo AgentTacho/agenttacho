@@ -117,15 +117,32 @@ import Testing
         #expect(queue.drain().expiries == [expiry("b"), expiry("a", .oneDay)])
     }
 
+    /// Spec 050 FR-014: the switch turned off drops exactly that reminder.
+    @Test func removeExpiryDropsOnlyThatAlert() {
+        var queue = PendingNotificationQueue()
+        queue.add(expiry("a"))
+        queue.add(expiry("a", at: 1_800_000_600))
+        queue.add(expiry("b"))
+        let removed = queue.removeExpiry(expiry("a"))
+        let again = queue.removeExpiry(expiry("a"))
+        let otherStep = queue.removeExpiry(expiry("b", .oneDay))
+        #expect(removed)
+        #expect(!again)
+        #expect(!otherStep)
+        #expect(queue.drain().expiries == [expiry("a", at: 1_800_000_600), expiry("b")])
+    }
+
     @Test func drainChecksTheSwitchAndTheExpiry() {
         let alerts = [expiry("a", at: 1_800_000_000), expiry("b", at: 1_800_001_000)]
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let on = PendingNotificationQueue.dueExpiries(alerts, notify: true, now: now)
         #expect(on.post == [expiry("b", at: 1_800_001_000)])
         #expect(on.drop.map(\.0) == [expiry("a", at: 1_800_000_000)])
-        #expect(on.drop.map(\.1) == ["expired while queued"])
+        #expect(on.drop.map(\.1.rawValue) == ["expired while queued"])
+        #expect(on.drop.map(\.1.outcome) == [.failed])
         let off = PendingNotificationQueue.dueExpiries(alerts, notify: false, now: now)
         #expect(off.post.isEmpty)
-        #expect(off.drop.map(\.1) == ["switch off", "switch off"])
+        #expect(off.drop.map(\.1.rawValue) == ["switch off", "switch off"])
+        #expect(off.drop.map(\.1.outcome) == [.switchedOff, .switchedOff])
     }
 }
