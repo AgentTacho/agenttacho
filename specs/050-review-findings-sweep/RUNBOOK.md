@@ -1,22 +1,34 @@
 ---
 runbook_version: 1
 feature: 050-review-findings-sweep
-status: drafted
+status: passed
 mode: light
 steps_total: 12
-step_results: pending,pending,pending,pending,pending,pending,pending,pending,pending,pending,pending,pending
+step_results: passed,passed,passed,passed,passed,passed,passed,passed,passed,passed,passed,passed
 drafted_at: c70a7696
 drafted_fingerprint: 898809d267abd9dd5c1a055913cdbea69f02f6aa35bf7b0c2d9873df875d9409
-tested_at:
-tested_fingerprint:
+tested_at: 99e84a22
+tested_fingerprint: 0242a4d7ada8209ea9d92b18d6d9259859ff071e6facbccffa9378d50ae10c34
 updated: 2026-12-22
 ---
 
 # Try it: Settings and Reminders Are Never Lost Silently
 
 <!-- runbook-status -->
-> **Status:** drafted · 0 of 12 steps · Mode: light · Drafted at c70a7696 · 2026-12-22
+> **Status:** passed · 12 of 12 steps (12 passed) · Mode: light · Tested at 99e84a22 · 2026-12-22
 <!-- /runbook-status -->
+
+
+
+
+
+
+
+
+
+
+
+
 
 ## What you're testing
 
@@ -44,7 +56,7 @@ cd /Users/roland/Projects/tools/agenttacho/agenttacho/.claude/worktrees/050-revi
 
 **If you see something else:** `steadyStateStepOverFiftyLogsTakesUnderFiftyMilliseconds` measures wall-clock time and fails when the Mac is busy. Repeat on an idle Mac. Any other failure is real.
 
-**Result:**
+**Result:** passed, run by the agent. 3,230 tests passed in four runs (3070, 71, 79, 10), then `Built build/AgentTacho.app` (0.15.0-dev, build 373). Log: `.walkthrough/step-1.log`.
 
 ### Step 2 of 12: Back up the configuration and start the test build (US1)
 
@@ -62,7 +74,7 @@ cp -p ~/.config/agenttacho/config.json ~/.config/agenttacho/config.json.before-0
 
 **If you see something else:** no menu bar item means the old copy still runs; quit it and open the test build again.
 
-**Result:**
+**Result:** passed, run by the agent. The installed copy quit, the test build runs (`launch, AgentTacho 0.15.0-dev (build 373)`), first refresh with 0 source errors, 5 accounts and 2 groups, backup byte-identical.
 
 ### Step 3 of 12: Change the file by hand (US1)
 
@@ -80,7 +92,7 @@ jq '.refreshIntervalSeconds = 420' ~/.config/agenttacho/config.json > ~/.config/
 
 **If you see something else:** a `jq` error leaves the original file in place; fix the command and repeat.
 
-**Result:**
+**Result:** passed, run by the agent with Settings > Menu Bar open. `refreshIntervalSeconds` is 420 in the file (was 300), `levelColor` still "pill".
 
 ### Step 4 of 12: Change another setting in Settings (US1)
 
@@ -98,7 +110,7 @@ jq '.refreshIntervalSeconds = 420' ~/.config/agenttacho/config.json > ~/.config/
 
 **If you see something else:** the old interval means the hand edit was lost, which is the defect this feature fixes.
 
-**Result:**
+**Result:** passed, clicks by the user, file and log checked by the agent. File: `refreshIntervalSeconds` 420 and `levelColor` "text", nothing else changed. Log: `configuration reloaded: 5 account(s), 2 group(s)` and, in the same second, `saved from settings: ... interval 420 s, refresh local, direction used`. No conflict line.
 
 ### Step 5 of 12: Provoke a conflict (US1)
 
@@ -116,7 +128,7 @@ jq '.levelColor = "off"' ~/.config/agenttacho/config.json > ~/.config/agenttacho
 
 **If you see something else:** if Settings already shows "Off", a refresh picked up the edit first; that is correct behavior, repeat the step.
 
-**Result:**
+**Result:** passed, hand edit by the agent, click by the user. Pill stayed selected and is in the file. Log, once: `changed in the file and in settings, kept the settings value: levelColor`.
 
 ### Step 6 of 12: Undo keeps the hand edit (US1)
 
@@ -134,7 +146,7 @@ jq '.levelColor = "off"' ~/.config/agenttacho/config.json > ~/.config/agenttacho
 
 **If you see something else:** an interval of 420 means Undo removed the hand edit.
 
-**Result:**
+**Result:** passed, clicks by the user, hand edit and file check by the agent. After ticking the box the file had `showLevelSymbols` true; the interval was then set to 480 by hand; after Command-Z the file has `showLevelSymbols` false and `refreshIntervalSeconds` 480. Only the interval differs from the backup.
 
 ### Step 7 of 12: Break the file and change something (US1)
 
@@ -152,7 +164,7 @@ cp -p ~/.config/agenttacho/config.json ~/.config/agenttacho/config.json.good && 
 
 **If you see something else:** another checksum means the broken file was overwritten.
 
-**Result:**
+**Result:** passed, file broken by the agent, click by the user. The red "Not applied" line appeared (seen by the user). Checksum before and after the click: 17868c27aeab3398d8e2d7106b7919c4d2b12458.
 
 ### Step 8 of 12: Repair the file (US1)
 
@@ -170,7 +182,7 @@ cp -p ~/.config/agenttacho/config.json.good ~/.config/agenttacho/config.json
 
 **If you see something else:** if the line stays, note its text; the file may still be invalid.
 
-**Result:**
+**Result:** passed, repaired by the agent, refresh by the user. After "Refresh now" the line was gone and Text stayed selected, without a click in Settings.
 
 ### Step 9 of 12: Close the window on a refused change (US1)
 
@@ -189,7 +201,7 @@ cp -p ~/.config/agenttacho/config.json.good ~/.config/agenttacho/config.json
 
 **If you see something else:** the refused color in the file means the closed window still wrote its change.
 
-**Result:**
+**Result:** passed on the second try, clicks by the user, file and log checked by the agent. **First try failed:** the refused color was written after the next refresh although the window was closed, and no "dropped" line was logged. macOS only hides the Settings window, so SwiftUI's `onDisappear` never came. Fixed by watching the window's close event (`NSWindow.willCloseNotification`) in `Sources/AgentTacho/SettingsView.swift`. **Second try:** log `settings change not applied, dropped with the window: decoding`; after the repair and a refresh the earlier color is selected, without an error line, and the file is byte-identical to the repaired one. (Second try with Pill as the current and Text as the refused color.)
 
 ### Step 10 of 12: Use a wrong type (US1)
 
@@ -207,7 +219,7 @@ jq '.showLevelSymbols = "yes"' ~/.config/agenttacho/config.json > ~/.config/agen
 
 **If you see something else:** a configuration error in the dropdown means the value still makes the file invalid.
 
-**Result:**
+**Result:** passed, file edit by the agent, refresh by the user. All accounts shown without an error; log line `showLevelSymbols is not a boolean, using false`.
 
 ### Step 11 of 12: Start with a broken file (US1)
 
@@ -225,7 +237,7 @@ jq '.showLevelSymbols = "yes"' ~/.config/agenttacho/config.json > ~/.config/agen
 
 **If you see something else:** a missing login item means the stand-in configuration was applied to the system.
 
-**Result:**
+**Result:** passed, file and restart by the agent, observations by the user. With the broken file: the dropdown showed the configuration error, AgentTacho stayed listed under Login Items, no login item line in the log, the file kept its checksum 60ba4b2d. After the repair and a refresh: all accounts back, no stand-in account.
 
 ### Step 12 of 12: Put everything back (US1)
 
@@ -236,14 +248,14 @@ jq '.showLevelSymbols = "yes"' ~/.config/agenttacho/config.json > ~/.config/agen
 **Run:**
 
 ```
-osascript -e 'quit app "AgentTacho"'; sleep 2; mv ~/.config/agenttacho/config.json.before-050 ~/.config/agenttacho/config.json && rm -f ~/.config/agenttacho/config.json.good ~/.config/agenttacho/edit.json; open -b dev.rhuss.agenttacho
+osascript -e 'quit app "AgentTacho"'; sleep 2; mv ~/.config/agenttacho/config.json.before-050 ~/.config/agenttacho/config.json && rm -f ~/.config/agenttacho/config.json.good ~/.config/agenttacho/edit.json; open /Applications/AgentTacho.app
 ```
 
 **What you should see:** AgentTacho starts with your original settings.
 
-**If you see something else:** if the test build starts instead of the installed app, quit it and open AgentTacho from your Applications folder.
+**If you see something else:** if nothing starts, the installed app is not in `/Applications`; open it from where you keep it.
 
-**Result:**
+**Result:** passed, run by the agent. `config.json` has the checksum of the backup (b550753f), the helper copies are gone, the installed AgentTacho runs again with 0 source errors. The command opens the app by its path now: the bundle identifier alone could have started the test build.
 
 ## Not covered here
 
@@ -259,3 +271,10 @@ osascript -e 'quit app "AgentTacho"'; sleep 2; mv ~/.config/agenttacho/config.js
 - **US3 (the log):** the reload, save, conflict, dropped change and wrong type lines in steps 4, 5, 9, 10 and 11; the other lines by tests.
 
 ## Results
+
+All 12 steps passed on 2026-12-22, step 9 on the second try.
+
+- **Works as intended:** a hand edit and a Settings change both survive, Settings wins a conflict and the log names it, Undo keeps a later hand edit, a broken file is never written, a waiting change is applied after the repair, a wrong type falls back to the default, and a start with a broken file leaves the login item alone.
+- **Found and fixed:** closing the Settings window did not discard a refused change, so it was written after the next refresh. SwiftUI's `onDisappear` does not come when macOS hides the Settings window. The view watches the window's close event now.
+- **Tests after the fix:** all pass. The two wall-clock suites needed a run of their own, because they failed under load right after the build.
+- **Not tried:** see "Not covered here". Notifications are turned off for AgentTacho on the test Mac (`Notifications are not allowed for this application`, in the log since 2026-12-17), so real reminders could not have appeared.
