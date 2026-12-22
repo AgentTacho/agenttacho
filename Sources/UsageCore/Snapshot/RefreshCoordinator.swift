@@ -828,13 +828,20 @@ public actor RefreshCoordinator {
             snapshot = snapshot.droppingBudgetPeriodMismatches(configuration: configuration)
         }
 
+        // Exactly one line per group and own budget, also without values, so
+        // the log can tell why nothing is shown (spec 050 FR-016).
+        func noDataLine(_ label: String, _ period: BudgetPeriod) -> String { "\(label) (\(period.adjective)): no data" }
         for owner in configuration.budgetOwners {
             let entries = owner.kind == .group ? snapshot.groups : snapshot.accountBudgets
-            guard let entry = entries[owner.id] else { continue }
+            let label = "\(owner.kind == .group ? "group" : "account budget") \(owner.name)"
+            guard let entry = entries[owner.id] else {
+                log.append(source: "refresh", message: noDataLine(label, owner.budget.period))
+                continue
+            }
             // The owner's own window and the calendar time zone, so a month
             // boundary or a time zone move can be checked (spec 003 FR-016).
             // Named by the owner's name, not its icon (spec 004 FR-004).
-            log.append(source: "refresh", message: "\(owner.kind == .group ? "group" : "account budget") \(owner.name) (\(entry.period.adjective), \(iso(entry.window.start)) to \(iso(entry.window.end)), \(calendar.timeZone.identifier)): \(entry.spentUSD) of \(entry.budgetUSD) USD (\(entry.percent)%)"
+            log.append(source: "refresh", message: "\(label) (\(entry.period.adjective), \(iso(entry.window.start)) to \(iso(entry.window.end)), \(calendar.timeZone.identifier)): \(entry.spentUSD) of \(entry.budgetUSD) USD (\(entry.percent)%)"
                        + (entry.incomplete ? ", incomplete (unpriced: \(entry.breakdown.unpricedModels.joined(separator: ", ")))" : "")
                        + (entry.stale ? ", stale" : ""))
         }
@@ -848,12 +855,15 @@ public actor RefreshCoordinator {
                 + (entry.stale ? ", stale" : "")
         }
         for account in configuration.tokenBasedAccounts {
-            guard let entry = snapshot.noLimitAccounts[account.id] else { continue }
-            log.append(source: "refresh", message: noLimitLine("no limit \(account.displayName)", entry))
+            guard let settings = account.kind.tokenBased?.noLimit else { continue }
+            let label = "no limit \(account.displayName)"
+            log.append(source: "refresh", message: snapshot.noLimitAccounts[account.id].map { noLimitLine(label, $0) }
+                       ?? noDataLine(label, settings.period))
         }
         for group in configuration.noLimitGroups {
-            guard let entry = snapshot.noLimitGroups[group.id] else { continue }
-            log.append(source: "refresh", message: noLimitLine("no limit group \(group.name)", entry))
+            let label = "no limit group \(group.name)"
+            log.append(source: "refresh", message: snapshot.noLimitGroups[group.id].map { noLimitLine(label, $0) }
+                       ?? noDataLine(label, group.period))
         }
         let elapsed = clock().timeIntervalSince(started)
         let windowText = "\(iso(window.start)) to \(iso(window.end)) (\(windowSource == .fallback ? "fallback" : "aligned"))"

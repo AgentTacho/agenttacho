@@ -91,6 +91,11 @@ public final class ConfigStore: @unchecked Sendable {
     /// Notes of the most recent successful file read, not yet handed out
     /// (spec 012 FR-003).
     private var pendingLoadNotes: [String] = []
+    /// The line of a reload that is not handed out yet, kept when another
+    /// read follows (spec 050 FR-017).
+    private var pendingReloadNote: String?
+    /// True from a broken file until the next successful read or write.
+    private var wasBroken = false
 
     public init(fileURL: URL, makeDefault: @escaping @Sendable () -> Configuration = { Configuration.default }) {
         self.fileURL = fileURL
@@ -232,6 +237,11 @@ public final class ConfigStore: @unchecked Sendable {
             if let lastValid {
                 config = ConfigurationMerge.keepingUnstoredValues(of: lastValid, in: config)
             }
+            // Another content in effect, or valid again after a broken file;
+            // the first load is no reload (spec 050 FR-017).
+            if let lastValid, wasBroken || !ConfigurationMerge.isSame(config, lastValid) {
+                pendingReloadNote = ConfigurationLogText.reloaded(config)
+            }
             // Kept only when the whole file decodes and validates (spec 012 FR-003).
             pendingLoadNotes = notes.notes
             accept(config, bytes: data, date: modificationDate, path: url.path)
@@ -270,6 +280,7 @@ public final class ConfigStore: @unchecked Sendable {
     private func failedLocked(_ error: ConfigurationError) -> (Configuration, ConfigurationError?) {
         lastError = error
         isMissing = false
+        wasBroken = true
         if let lastValid { return (lastValid, error) }
         let config = makeDefaultConfiguration()
         lastValid = config
@@ -286,6 +297,7 @@ public final class ConfigStore: @unchecked Sendable {
         loadedPath = path
         isPlaceholder = false
         isMissing = false
+        wasBroken = false
     }
 
     /// What is at the configuration path (spec 050 data-model.md "File
@@ -330,13 +342,16 @@ public final class ConfigStore: @unchecked Sendable {
     }
 
     /// Returns and clears the notes of the most recent file read, for
-    /// example an unknown level color (spec 012 FR-003). Each read's notes
+    /// example an unknown level color (spec 012 FR-003), after the line that
+    /// a changed file was taken over (spec 050 FR-017). Each read's notes
     /// are handed out once.
     public func takeLoadNotes() -> [String] {
         lock.lock(); defer { lock.unlock() }
-        let notes = pendingLoadNotes
-        pendingLoadNotes = []
-        return notes
+        defer {
+            pendingLoadNotes = []
+            pendingReloadNote = nil
+        }
+        return (pendingReloadNote.map { [$0] } ?? []) + pendingLoadNotes
     }
 
     /// Validates for saving, which also refuses an invalid regex (spec 038

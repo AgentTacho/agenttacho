@@ -865,6 +865,90 @@ func makeTempDirectory(_ name: String) throws -> URL {
         #expect(saved.levelColor == .off)
     }
 
+    // MARK: Reload note (spec 050 FR-017)
+
+    private static let reloaded = "configuration reloaded: 3 account(s), 2 group(s)"
+
+    /// US3 scenario 2: whoever reads the hand edit first hands the line out
+    /// once.
+    @Test(arguments: ["refresh", "settings", "headline"])
+    func aHandEditIsNotedOnceByWhoeverReadsIt(reader: String) throws {
+        let base = Self.settingsBase()
+        let (store, file, dir) = try loadedStore("reload-\(reader)", base)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try writeByHand(Self.changed(base) { $0.levelColor = .pill }, to: file)
+        switch reader {
+        case "refresh": _ = store.load()
+        case "settings": _ = try store.applySettings(SettingsChange(base: base, window: Self.changed(base) { $0.refreshIntervalSeconds = 600 }))
+        default: _ = try store.update { $0.settingHeadline(.claude(.fiveHour), accountId: "max") }
+        }
+        #expect(store.takeLoadNotes() == [Self.reloaded])
+        _ = store.load()
+        _ = try store.update { $0 }
+        #expect(store.takeLoadNotes().isEmpty)
+    }
+
+    /// The first load and the store's own writes are no reloads, and
+    /// neither is an edit that changes nothing in effect.
+    @Test func otherReadsAreNotNoted() throws {
+        let base = Self.settingsBase()
+        let dir = try makeTempDirectory("reload-none")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("config.json")
+        try writeByHand(base, to: file)
+        let store = ConfigStore(fileURL: file)
+        _ = store.load()
+        #expect(store.takeLoadNotes().isEmpty)
+        _ = try store.applySettings(SettingsChange(base: base, window: Self.changed(base) { $0.refreshIntervalSeconds = 600 }))
+        _ = store.load()
+        #expect(store.takeLoadNotes().isEmpty)
+
+        // The same settings in another format and with an unknown key.
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        try JSONSerialization.data(withJSONObject: object.merging(["comment": "mine"]) { $1 }).write(to: file)
+        try bumpModificationDate(file, by: 20)
+        #expect(store.load().1 == nil)
+        #expect(store.takeLoadNotes().isEmpty)
+    }
+
+    /// The first valid read after a broken file is a reload, also with the
+    /// same content and at launch; after a deleted one it is not.
+    @Test func theFirstValidReadAfterABrokenFileIsNoted() throws {
+        let base = Self.settingsBase()
+        let (store, file, dir) = try loadedStore("reload-broken", base)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try Data("{ broken".utf8).write(to: file)
+        _ = store.load()
+        try writeByHand(base, to: file)
+        _ = store.load()
+        #expect(store.takeLoadNotes() == [Self.reloaded])
+
+        try FileManager.default.removeItem(at: file)
+        _ = store.load()
+        try writeByHand(base, to: file)
+        #expect(store.load().1 == nil)
+        #expect(store.takeLoadNotes().isEmpty)
+
+        try Data("{ broken".utf8).write(to: file)
+        let launched = ConfigStore(fileURL: file)
+        _ = launched.load()
+        try writeByHand(base, to: file)
+        _ = launched.load()
+        #expect(launched.takeLoadNotes() == [Self.reloaded])
+    }
+
+    /// A second read before the notes are taken does not lose the line.
+    @Test func theReloadLineSurvivesALaterRead() throws {
+        let base = Self.settingsBase()
+        let (store, file, dir) = try loadedStore("reload-kept", base)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try writeByHand(Self.changed(base) { $0.levelColor = .pill }, to: file)
+        _ = store.load()
+        try bumpModificationDate(file)
+        _ = store.load()
+        #expect(store.takeLoadNotes() == [Self.reloaded])
+    }
+
     // MARK: Checks for saving
 
     /// The combination is not valid: the hand edit removed the group the

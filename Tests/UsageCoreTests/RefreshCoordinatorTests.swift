@@ -1260,6 +1260,109 @@ func waitUntil(timeout: TimeInterval = 5, _ condition: () async -> Bool) async -
     }
 }
 
+/// Spec 050 FR-016 (amends spec 044 FR-025): every refresh logs one line
+/// for each group and each own budget, also without values.
+@Suite struct NoDataLineCoordinatorTests {
+    let now = isoDate("2026-10-13T08:00:00Z")
+
+    /// A group and an own budget, each with and without an amount, and a
+    /// member, which has no line of its own.
+    static func config() -> Configuration {
+        var c = Configuration()
+        c.accounts = [
+            Account(id: "member", displayName: "Member", kind: .tokenBased(TokenBasedSettings(groupId: "paid"))),
+            Account(id: "own", displayName: "Own", kind: .tokenBased(TokenBasedSettings(membership: .ownBudget(BudgetSettings(period: .monthly, budgetUSD: 5))))),
+            Account(id: "free", displayName: "Free", kind: .tokenBased(TokenBasedSettings(membership: .noLimit(NoLimitSettings())))),
+        ]
+        c.groups = [BudgetGroup(id: "paid", name: "Paid", budgetUSD: 10), BudgetGroup(id: "open", name: "Open", period: .monthly, budgetUSD: nil)]
+        return c
+    }
+
+    /// The lines of the last refresh about an owner, after the source.
+    private func lines(_ dir: URL, since: Int = 0) throws -> [String] {
+        let text = try String(contentsOf: dir.appendingPathComponent("usage.log"), encoding: .utf8)
+        return text.split(separator: "\n").map(String.init).compactMap { line in
+            guard let range = line.range(of: "[refresh] ") else { return nil }
+            let message = String(line[range.upperBound...])
+            return ["group ", "account budget ", "no limit "].contains(where: message.hasPrefix) ? message : nil
+        }.dropFirst(since).map { $0 }
+    }
+
+    private func make(_ name: String) throws -> (RefreshCoordinator, URL, FakeLogSource) {
+        let now = self.now
+        let json = String(decoding: try JSONEncoder().encode(Self.config()), as: UTF8.self)
+        let (coordinator, dir) = try makeCoordinator(configJSON: json, name: name, clock: { now })
+        return (coordinator, dir, FakeLogSource())
+    }
+
+    @Test func oneLinePerOwnerInTheNormalCase() async throws {
+        let (coordinator, dir, logs) = try make("lines-normal")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        await coordinator.register(logs)
+        _ = await coordinator.refreshAndWait()
+        let found = try lines(dir)
+        #expect(found.count == 4)
+        #expect(found.map { $0.prefix(while: { $0 != "(" }) } == ["group Paid ", "account budget Own ", "no limit Free ", "no limit group Open "])
+        #expect(!found.contains { $0.hasSuffix("no data") })
+    }
+
+    /// US3 scenario 1: the amounts were removed, or entered, since the last
+    /// successful read.
+    @Test func changedAmountsWhileTheRecordsCannotBeRead() async throws {
+        let (coordinator, dir, logs) = try make("lines-amounts")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        await coordinator.register(logs)
+        _ = await coordinator.refreshAndWait()
+        logs.fail = true
+        try BurnRateCoordinatorTests.writeByHand(dir) {
+            $0.groups[0].budgetUSD = nil
+            $0.groups[1].budgetUSD = 20
+            $0.accounts[1].kind = .tokenBased(TokenBasedSettings(membership: .noLimit(NoLimitSettings(period: .monthly))))
+            $0.accounts[2].kind = .tokenBased(TokenBasedSettings(membership: .ownBudget(BudgetSettings(budgetUSD: 5))))
+        }
+        _ = await coordinator.refreshAndWait()
+        #expect(try lines(dir, since: 4) == [
+            "group Open (monthly): no data", "account budget Free (weekly): no data",
+            "no limit Own (monthly): no data", "no limit group Paid (weekly): no data",
+        ])
+    }
+
+    @Test func switchedPeriodsWhileTheRecordsCannotBeRead() async throws {
+        let (coordinator, dir, logs) = try make("lines-periods")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        await coordinator.register(logs)
+        _ = await coordinator.refreshAndWait()
+        logs.fail = true
+        try BurnRateCoordinatorTests.writeByHand(dir) {
+            $0.groups[0].period = .monthly
+            $0.groups[1].period = .weekly
+            $0.accounts[1].kind = .tokenBased(TokenBasedSettings(membership: .ownBudget(BudgetSettings(budgetUSD: 5))))
+            $0.accounts[2].kind = .tokenBased(TokenBasedSettings(membership: .noLimit(NoLimitSettings(period: .monthly))))
+        }
+        _ = await coordinator.refreshAndWait()
+        #expect(try lines(dir, since: 4) == [
+            "group Paid (monthly): no data", "account budget Own (weekly): no data",
+            "no limit Free (monthly): no data", "no limit group Open (weekly): no data",
+        ])
+    }
+
+    /// A source that already fails at the first refresh, and an owner added
+    /// while it fails.
+    @Test func aFailingSourceStillGivesOneLinePerOwner() async throws {
+        let (coordinator, dir, logs) = try make("lines-failing")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        logs.fail = true
+        await coordinator.register(logs)
+        _ = await coordinator.refreshAndWait()
+        #expect(try lines(dir).count == 4)
+        try BurnRateCoordinatorTests.writeByHand(dir) { $0.groups.append(BudgetGroup(id: "new", name: "New", budgetUSD: 1)) }
+        _ = await coordinator.refreshAndWait()
+        let second = try lines(dir, since: 4)
+        #expect(second.count == 5)
+        #expect(second.filter { $0.hasSuffix("no data") } == ["group New (weekly): no data"])
+    }
+}
+
 // MARK: - Spec 006: record batches (FR-005, FR-006, SC-004)
 
 @Suite struct RecordBatchCoordinatorTests {
