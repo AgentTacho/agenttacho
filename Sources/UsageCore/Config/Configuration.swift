@@ -1567,19 +1567,22 @@ public struct Configuration: Codable, Equatable, Sendable {
         // its problems are never a configuration error (spec 008 FR-011).
         arrangement = (try? c.decodeIfPresent(Arrangement.self, forKey: .arrangement)) ?? nil
         levelColor = Self.decodeLevelColor(c, notes: decoder.userInfo[ConfigurationLoadNotes.userInfoKey] as? ConfigurationLoadNotes)
-        // A wrong type is a decoding error, like `startAtLogin` (spec 012 FR-002).
-        showLevelSymbols = try c.decodeIfPresent(Bool.self, forKey: .showLevelSymbols) ?? false
-        let showResetCountdown = try c.decodeIfPresent(Bool.self, forKey: .showResetCountdownValue)
-        showResetCountdownValue = showResetCountdown == false ? false : nil
+        // A value that is not a boolean reads as the key's default and never
+        // makes the file invalid (spec 050 FR-008); `startAtLogin` above
+        // stays strict, since a guess would change the login item.
+        let notes = decoder.userInfo[ConfigurationLoadNotes.userInfoKey] as? ConfigurationLoadNotes
+        showLevelSymbols = Self.decodeSwitch(c, .showLevelSymbols, default: false, notes: notes)
+        showResetCountdownValue = Self.decodeSwitch(c, .showResetCountdownValue, default: true, notes: notes) ? nil : false
         // Configurations from before spec 011 keep the marker on (FR-014).
-        showsRunOutMarker = try c.decodeIfPresent(Bool.self, forKey: .showsRunOutMarker) ?? true
+        showsRunOutMarker = Self.decodeSwitch(c, .showsRunOutMarker, default: true, notes: notes)
         // Configurations from before spec 014 notify (FR-012).
-        notifySignInProblems = try c.decodeIfPresent(Bool.self, forKey: .notifySignInProblems) ?? true
+        notifySignInProblems = Self.decodeSwitch(c, .notifySignInProblems, default: true, notes: notes)
         // Configurations from before spec 033 notify (FR-017).
-        notifyFreeResetExpiry = try c.decodeIfPresent(Bool.self, forKey: .notifyFreeResetExpiry) ?? true
+        notifyFreeResetExpiry = Self.decodeSwitch(c, .notifyFreeResetExpiry, default: true, notes: notes)
         // A value that is not a boolean never breaks loading (spec 013 FR-002).
         checksForUpdates = (try? c.decodeIfPresent(Bool.self, forKey: .checksForUpdates)) ?? true
-        adaptiveRefresh = Self.decodeAdaptiveRefresh(c, notes: decoder.userInfo[ConfigurationLoadNotes.userInfoKey] as? ConfigurationLoadNotes)
+        // Spec 016 FR-001, research R10.
+        adaptiveRefresh = Self.decodeSwitch(c, .adaptiveRefresh, default: true, notes: notes)
         displayDirection = Self.decodeDisplayDirection(c, notes: decoder.userInfo[ConfigurationLoadNotes.userInfoKey] as? ConfigurationLoadNotes)
         dropdownThemeValue = Self.decodeDropdownTheme(c, notes: decoder.userInfo[ConfigurationLoadNotes.userInfoKey] as? ConfigurationLoadNotes)
         // A value that is not a boolean reads as on (spec 049 FR-014).
@@ -1653,15 +1656,17 @@ public struct Configuration: Codable, Equatable, Sendable {
         return direction
     }
 
-    /// Unlike other booleans (spec 012 FR-002), a value that is not a
-    /// boolean (including null) behaves as on and leaves a note for the
-    /// diagnostic log; it never makes the configuration invalid (spec 016
-    /// FR-001, research R10).
-    private static func decodeAdaptiveRefresh(_ c: KeyedDecodingContainer<CodingKeys>, notes: ConfigurationLoadNotes?) -> Bool {
-        guard c.contains(.adaptiveRefresh) else { return true }
-        guard let value = (try? c.decodeIfPresent(Bool.self, forKey: .adaptiveRefresh)) ?? nil else {
-            notes?.append("adaptiveRefresh is not a boolean, using true")
-            return true
+    /// A switch read leniently: a missing key is the default without a
+    /// note; a value that is not a boolean (including null) is the default
+    /// too and leaves a note for the diagnostic log that names the key and
+    /// the default, never the value; it never makes the configuration
+    /// invalid (spec 016 FR-001, spec 050 FR-008, FR-021).
+    private static func decodeSwitch(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys, default fallback: Bool,
+                                     notes: ConfigurationLoadNotes?) -> Bool {
+        guard c.contains(key) else { return fallback }
+        guard let value = (try? c.decodeIfPresent(Bool.self, forKey: key)) ?? nil else {
+            notes?.append("\(key.stringValue) is not a boolean, using \(fallback)")
+            return fallback
         }
         return value
     }

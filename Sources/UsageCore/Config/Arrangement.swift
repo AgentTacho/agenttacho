@@ -177,6 +177,32 @@ extension Configuration {
     }
 }
 
+extension Configuration {
+    /// The order in effect as a complete arrangement, stored or not.
+    var resolvedArrangement: Arrangement { asArrangement(arrangedEntries) }
+}
+
+extension Arrangement {
+    /// True when the entries both orders name, and the members of each
+    /// group both name, follow each other in the same order: an entry that
+    /// was added, removed or moved between groups is no reorder (spec 050
+    /// FR-002). Meant for resolved orders, since a stored one may be absent
+    /// or stale.
+    func hasSameRelativeOrder(as other: Arrangement) -> Bool {
+        entries.hasSameRelativeOrder(as: other.entries)
+            && members.allSatisfy { group, ids in other.members[group].map(ids.hasSameRelativeOrder) ?? true }
+    }
+}
+
+extension Array where Element: Hashable {
+    /// True when the elements both lists hold follow each other in the same
+    /// order (spec 050 FR-002: additions and removals are no reorder).
+    func hasSameRelativeOrder(as other: [Element]) -> Bool {
+        let mine = Set(self), others = Set(other)
+        return filter(others.contains) == other.filter(mine.contains)
+    }
+}
+
 // MARK: - Placement rules
 
 extension Configuration {
@@ -281,19 +307,6 @@ extension Configuration {
         let store = previous.arrangement != nil || resolved != defaultArrangement
         result.arrangement = store ? resolved : nil
         return result
-    }
-
-    /// The configuration Settings applies for this draft (spec 008 FR-004a
-    /// to FR-008, FR-014): the placement rules run against the state the
-    /// user last saw, and groups without members are kept (spec 009 FR-002).
-    /// That state is the configuration an undo just restored, when there is
-    /// one, and otherwise the last applied configuration. An undo target
-    /// applied unchanged passes through as it is (step 0 of
-    /// `reconcilingArrangement`), and an edit made right after an undo is
-    /// never judged against the undone state, so Undo restores exactly the
-    /// previous order.
-    public func settingsCandidate(applied: Configuration, undoTarget: Configuration?) -> Configuration {
-        reconcilingArrangement(previous: undoTarget ?? applied)
     }
 
     /// The entries and the members of every group, ignoring order: what the

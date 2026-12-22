@@ -828,8 +828,8 @@ import Testing
     /// The bar items of `second` with the log of both snapshots attached.
     static func items(_ first: UsageSnapshot, _ second: UsageSnapshot, marker: Bool = true) -> [String: BarItem] {
         var s = second
-        s.observations = ObservationLog().updated(with: first, budgetPricesChanged: false)
-            .updated(with: second, budgetPricesChanged: false)
+        s.observations = ObservationLog().updated(with: first, budgetSpendMayHaveMoved: false)
+            .updated(with: second, budgetSpendMayHaveMoved: false)
         let list = BarLayout.segments(snapshot: s, configuration: F.config(marker: marker))
         return Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0) })
     }
@@ -878,8 +878,8 @@ import Testing
         let first = Self.snapshot(at: Self.before, sub: F.sub(seven: 14, at: Self.before), codex: F.codex(weekly: 14, observedAt: Self.before))
         var second = Self.snapshot(at: F.now, sub: F.sub(seven: 20, state: .stale(lastGoodAt: F.now, error: "x")),
                                    codex: F.codex(weekly: 20, state: .stale(reason: "x")))
-        second.observations = ObservationLog().updated(with: first, budgetPricesChanged: false)
-            .updated(with: second, budgetPricesChanged: false)
+        second.observations = ObservationLog().updated(with: first, budgetSpendMayHaveMoved: false)
+            .updated(with: second, budgetSpendMayHaveMoved: false)
         #expect(second.burnRate(for: .claude("sub", .sevenDay))?.burnsFast == true)
         #expect(second.burnRate(for: .codex("codex", "weekly"))?.burnsFast == true)
         let warning = Self.burst(to: 81)

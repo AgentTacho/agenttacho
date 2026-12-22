@@ -21,15 +21,6 @@ Review findings worth fixing soon: the seven rated on 2026-10-15 moved to brains
 
 Suggested next five: pick from the 3-star entries (explicit-group-management moved to brainstorm 08, keep-last-good-values to brainstorm 09, pace-forecast to brainstorm 10, credential notifications to brainstorm 11, colored-bar-levels to brainstorm 12, auto-update to brainstorm 13, adaptive-refresh to brainstorm 15).
 
-### log-config-reloads
-
-- **Source**: deep-review
-- **Date**: 2026-10-13
-- **Reference**: 001-agenttacho
-- **Summary**: A successful reload of a hand-edited configuration leaves no trace in the diagnostic log.
-
-> US3 scenario 4 promises pickup; the log cannot confirm it happened.
-
 ### credential-error-allow-list
 
 - **Source**: deep-review
@@ -426,15 +417,6 @@ Suggested next five: pick from the 3-star entries (explicit-group-management mov
 
 > Informational: a stronger check would need a group whose computed spend could be non-zero without members, which the aggregator never produces.
 
-### lenient-run-out-marker-key
-
-- **Source**: deep-review
-- **Date**: 2026-10-15
-- **Reference**: 011-pace-forecast
-- **Summary**: A hand-edited non-boolean `showsRunOutMarker` rejects the whole configuration, while `arrangement` is read leniently; the README configuration section does not mention the key.
-
-> Decoding it with `try?` like `arrangement` and documenting it would keep a typo from disabling the app's settings.
-
 ### pace-for-old-observations
 
 - **Source**: deep-review
@@ -497,15 +479,6 @@ Suggested next five: pick from the 3-star entries (explicit-group-management mov
 - **Summary**: An expired episode can notify on a snapshot that did not read the credential again, up to one refresh interval after the agent renewed the token.
 
 > Allowed by FR-001 and FR-005; a "credential read this refresh" marker would tighten it.
-
-### log-silent-tracker-transitions
-
-- **Source**: deep-review
-- **Date**: 2026-10-16
-- **Reference**: 014-credential-notifications
-- **Summary**: Silent credential tracker decisions (failing baseline, episode inside the expiry delay, result ignored after a directory change) leave no log line.
-
-> "I never got a notification" is the likely support question; one log line per transition (not per refresh) would answer it.
 
 ### runbook-app-layer-notifications
 
@@ -624,15 +597,6 @@ Suggested next five: pick from the 3-star entries (explicit-group-management mov
 
 > With `auto_updates true`, Homebrew leaves the app's updates to the app (`brew upgrade` skips it unless `--greedy`), as for Sparkle apps. Spec 013 would treat a cask-managed install like a DMG install (FR-012, FR-013) and the release script would add the stanza to the cask. Trade-off: `brew list` and `brew outdated` keep the installed cask version until `brew upgrade --greedy`, and `--greedy` reinstalls over an already updated app. README Installation and the cask caveats would need to explain it.
 
-### budget-discard-on-config-edits
-
-- **Source**: deep-review
-- **Date**: 2026-10-16
-- **Reference**: 017-burn-rate-escalation
-- **Summary**: Budget observations are discarded on amount, period, member and price changes, but not when a new log directory, Codex home, OpenCode directory or attribution change makes a budget's spend jump without new usage; that jump can show a false "↑" for up to an hour.
-
-> The spec's own reason for discarding ("the percent of a budget can jump without any new usage") applies to these edits too; folding them into the fingerprint or the reprice flag would close the gap.
-
 ### opencode-resource-limits
 
 - **Source**: deep-review
@@ -659,16 +623,6 @@ Suggested next five: pick from the 3-star entries (explicit-group-management mov
 - **Summary**: LogDirectoryScanner keeps its own copy of the canonical path function that SessionLogSource dedup and Attributor use.
 
 > Spec 015 FR-006 attribution depends on the copies staying identical; one shared `Paths.canonical` would remove the risk.
-
-
-### older-window-suppression-log
-
-- **Source**: deep-review
-- **Date**: 2026-10-16
-- **Reference**: 015-fix-soon-batch
-- **Summary**: Threshold observations with an earlier window end are ignored without limit and without a log line. A changed credential directory or Codex home re-baselines (fixed in spec 015 verification), but signing in to another account in the same directory can still silence that account for up to a window.
-
-> A diagnostic line, or a re-baseline after repeated older ends, would make this visible and bounded.
 
 ### immutable-release-retry-advice
 
@@ -868,15 +822,6 @@ Suggested next five: pick from the 3-star entries (explicit-group-management mov
 
 > If it grows, move it to a neutral folder (for example `Headline/`) or split off the dropdown helpers; one `HeadlineWindow.resolve(account:snapshot:)` shared by the bar, the dropdown and the coverage report would also remove three copies of the input selection.
 
-### settings-pending-edit-overwrites-hand-edit
-
-- **Source**: deep-review
-- **Date**: 2026-10-19
-- **Reference**: 027-headline-window-switch
-- **Summary**: While Settings has unapplied edits, a hand edit of config.json picked up by a refresh is carried over only for the headline choices, so the next Settings apply writes over the rest of the hand edit.
-
-> Older than spec 027 (a refresh already did this); the Settings `onChange(of: model.configuration)` could also take over fields the draft does not change.
-
 ### section-stripe-type
 
 - **Source**: deep-review
@@ -912,15 +857,6 @@ Suggested next five: pick from the 3-star entries (explicit-group-management mov
 - **Summary**: `BarItem` takes its value already in the display direction but works out its run-out glyph from a `direction` parameter that defaults to `.used`, so a new call site can mix a remaining value with a used glyph.
 
 > Pass the glyph in already resolved, or hand `BarItem` a `DirectedPercent` (or a direction with no default) and derive the value, the words and the glyph from it.
-
-### log-direction-on-settings-save
-
-- **Source**: deep-review
-- **Date**: 2026-10-20
-- **Reference**: 030-threshold-levels-direction
-- **Summary**: The "saved from settings" log line says only "display only" when the direction switches, so a support log cannot tell which direction was in effect.
-
-> One word in the save line (", direction remaining") would match "my numbers are inverted" reports to the setting.
 
 ### downgrade-drops-global-keys
 
@@ -993,15 +929,6 @@ Suggested next five: pick from the 3-star entries (explicit-group-management mov
 - **Summary**: FR-004 repeats a flagged request refused with 403, but the app classifies 403 as a rejected sign-in elsewhere, so the token is sent again right after a rejection.
 
 > The spec names 403 explicitly, and the cost is bounded (one repeat, then the flag is suspended). Worth revisiting if a 403 turns out to always mean a rejected sign-in.
-
-### expiry-record-emitted-vs-posted
-
-- **Source**: deep-review
-- **Date**: 2026-10-21
-- **Reference**: 033-free-reset-tickets
-- **Summary**: The expiry notice record saves a step as soon as it is emitted, whether it is posted, queued, logged only or dropped (permission denied, switch off at drain).
-
-> This matches threshold notifications. A step lost while permission is denied never comes back, even across relaunches. A presenter callback could confirm posts before the key is saved.
 
 ### same-directory-login-switch
 
@@ -1128,7 +1055,6 @@ Suggested next five: pick from the 3-star entries (explicit-group-management mov
 - **Summary**: The demo's monthly "Company budget" (430 of 500 US$) is ahead of pace only early in the month. Captured late in the month it is on pace, so the `budget` shot loses the orange pace note its alt text promises. Spec 037 kept the previous budget shots for that reason.
 
 > Fix in the demo scenario: let the group's spend follow the elapsed part of the period (or pin the demo clock), and add a coverage check that the shot budget is `ahead` at any launch date.
-
 
 ### digest-path-app-files
 
@@ -1309,15 +1235,6 @@ Suggested next five: pick from the 3-star entries (explicit-group-management mov
 - **Summary**: Without an amount the editor's disabled "Show in menu bar" shows the kept value (checked), while the Menu Bar tab shows it unchecked.
 
 > Both satisfy the spec (FR-018 "disabled", FR-020 "unchecked"), but the two views of one setting disagree.
-
-### no-limit-log-line-during-failure
-
-- **Source**: deep-review
-- **Date**: 2026-11-10
-- **Reference**: 044-no-limit-groups
-- **Summary**: While the record source fails, a group or own budget whose amount was cleared since the last good refresh has no carried entry and so no refresh log line.
-
-> The support log loses the entity exactly when a configuration change meets a failing source; a fixed "no data, stale" line or a merge of the previous entries would keep it.
 
 ### priced-cost-vs-spent-naming
 
@@ -1507,3 +1424,12 @@ Suggested next five: pick from the 3-star entries (explicit-group-management mov
 - **Summary**: The opening's decision, and with it the New Year greeting row, is taken when the panel becomes key, after it was ordered front with its previous layout, so a greeting opening may grow the panel by 28 pt in its first frame.
 
 > FR-022 says the dropdown never resizes while open; check by hand with the newyear preview and either accept it or soften FR-022 to "after the first frame".
+
+### waiting-edit-on-missing-file
+
+- **Source**: deep-review
+- **Date**: 2026-12-22
+- **Reference**: 050-review-findings-sweep
+- **Summary**: An edit in Settings that was refused because of a broken file is also applied when the user moves that file away: the next refresh writes a new config.json from the last valid configuration without another action by the user.
+
+> Spec 050 FR-006 names the first refresh at which the file is valid, while its edge case for a missing file lets a Settings change write it. Decide whether a waiting edit should wait for a valid file.

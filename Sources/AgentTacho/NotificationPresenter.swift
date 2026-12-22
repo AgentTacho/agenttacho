@@ -41,6 +41,13 @@ final class NotificationPresenter {
     /// `UNUserNotificationCenter` needs an app bundle; without one (for example
     /// `swift run`) notifications are only logged.
     private let available = Bundle.main.bundleIdentifier != nil
+    /// Told what became of every free reset reminder it was asked to
+    /// deliver, once per reminder. One replaced in the queue by the next
+    /// step of the same expiry time has none of its own, and neither has one
+    /// the tracker takes out of the queue itself (`.dropQueued`); one found
+    /// with the switch off when permission arrives does (spec 050 FR-014,
+    /// FR-015). Set by the app model, which owns the tracker.
+    var onReminderOutcome: (@MainActor (ResetTicketExpiryAlert, ResetTicketOutcome) -> Void)?
     /// The notification center's delegate; the center holds it weakly.
     private var clickHandler: NotificationClickHandler?
 
@@ -137,6 +144,12 @@ final class NotificationPresenter {
                 deliver(alert)
             case .suppressed(let alert):
                 log.append(source: "notifications", message: alert.logMessage(suppressed: true))
+            case .dropQueued(let alert):
+                // The tracker recorded it already; only a reminder that was
+                // still queued is news (spec 050 FR-014).
+                if pending.removeExpiry(alert) {
+                    log.append(source: "notifications", message: PendingNotificationQueue.DropReason.switchOff.logMessage(for: alert))
+                }
             }
         }
     }
@@ -144,6 +157,7 @@ final class NotificationPresenter {
     private func deliver(_ alert: ResetTicketExpiryAlert) {
         guard available else {
             log.append(source: "notifications", message: "not sent (no app bundle): \(alert.logMessage(suppressed: false))")
+            onReminderOutcome?(alert, .failed)
             return
         }
         switch authorization {
@@ -219,11 +233,13 @@ final class NotificationPresenter {
             let expiries = PendingNotificationQueue.dueExpiries(queued.expiries, notify: notifyFreeResetExpiry(), now: Date())
             expiries.post.forEach { post($0) }
             for (alert, reason) in expiries.drop {
-                log.append(source: "notifications", message: "not sent (\(reason)): \(alert.logMessage(suppressed: false))")
+                log.append(source: "notifications", message: reason.logMessage(for: alert))
+                onReminderOutcome?(alert, reason.outcome)
             }
         } else {
             for alert in queued.expiries {
                 log.append(source: "notifications", message: "not sent (authorization denied): \(alert.logMessage(suppressed: false))")
+                onReminderOutcome?(alert, .failed)
             }
             for c in queued.crossings {
                 log.append(source: "notifications", message: "not sent (authorization denied): \(describe(c))")
@@ -296,12 +312,15 @@ final class NotificationPresenter {
         let request = UNNotificationRequest(identifier: alert.identifier, content: content, trigger: nil)
         let log = self.log
         let subject = alert.logMessage(suppressed: false)
-        UNUserNotificationCenter.current().add(request) { error in
+        UNUserNotificationCenter.current().add(request) { [weak self] error in
             if let error {
                 log.append(source: "notifications", message: "failed: \(subject): \(error.localizedDescription)", level: .error)
             } else {
                 log.append(source: "notifications", message: subject)
             }
+            // Recorded only now that the system has it (spec 050 FR-014).
+            let outcome: ResetTicketOutcome = error == nil ? .accepted : .failed
+            Task { @MainActor in self?.onReminderOutcome?(alert, outcome) }
         }
     }
 

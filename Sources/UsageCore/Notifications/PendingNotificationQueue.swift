@@ -36,19 +36,43 @@ public struct PendingNotificationQueue: Sendable {
         expiries.append(alert)
     }
 
+    /// Drops a queued expiry alert whose step was settled by turning the
+    /// switch off (spec 050 FR-014). True when it was queued.
+    @discardableResult
+    public mutating func removeExpiry(_ alert: ResetTicketExpiryAlert) -> Bool {
+        let count = expiries.count
+        expiries.removeAll { $0.accountId == alert.accountId && $0.expiresAt == alert.expiresAt && $0.step == alert.step }
+        return expiries.count != count
+    }
+
+    /// Why a queued expiry alert is dropped; `rawValue` is the reason in
+    /// the log.
+    public enum DropReason: String, Sendable {
+        case switchOff = "switch off"
+        case expired = "expired while queued"
+
+        /// What the tracker records (spec 050 FR-014, FR-015).
+        public var outcome: ResetTicketOutcome { self == .switchOff ? .switchedOff : .failed }
+
+        /// The log line of a dropped alert (spec 050 contracts/log-lines.md).
+        public func logMessage(for alert: ResetTicketExpiryAlert) -> String {
+            "not sent (\(rawValue)): \(alert.logMessage(suppressed: false))"
+        }
+    }
+
     /// Splits drained expiry alerts into those to post and those to drop
     /// with the reason for the log: an alert whose expiry passed while it
     /// was queued, or every alert while the switch is off at drain time
     /// (spec 033 FR-012, FR-017, FR-018).
     public static func dueExpiries(_ alerts: [ResetTicketExpiryAlert], notify: Bool,
-                                   now: Date) -> (post: [ResetTicketExpiryAlert], drop: [(ResetTicketExpiryAlert, String)]) {
+                                   now: Date) -> (post: [ResetTicketExpiryAlert], drop: [(ResetTicketExpiryAlert, DropReason)]) {
         var post: [ResetTicketExpiryAlert] = []
-        var drop: [(ResetTicketExpiryAlert, String)] = []
+        var drop: [(ResetTicketExpiryAlert, DropReason)] = []
         for alert in alerts {
             if !notify {
-                drop.append((alert, "switch off"))
+                drop.append((alert, .switchOff))
             } else if alert.expiresAt <= now {
-                drop.append((alert, "expired while queued"))
+                drop.append((alert, .expired))
             } else {
                 post.append(alert)
             }

@@ -541,8 +541,9 @@ struct DropdownView: View {
     }
 }
 
-/// Hands the hosting window to SwiftUI so the dropdown can resize it.
-private struct WindowAccessor: NSViewRepresentable {
+/// Hands the hosting window to SwiftUI, so the dropdown can resize it and
+/// Settings can notice that it closes.
+struct WindowAccessor: NSViewRepresentable {
     @Binding var window: NSWindow?
 
     func makeNSView(context: Context) -> NSView {

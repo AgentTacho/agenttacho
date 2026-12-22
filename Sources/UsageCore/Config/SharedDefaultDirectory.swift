@@ -56,9 +56,10 @@ extension Configuration {
 
     /// Rejects a Settings edit that leaves a subscription directory blank
     /// where another account already reads the default, unless one of
-    /// `previous` (the applied configuration, and an undo's target) had that
-    /// account in the same state; a file that already holds one stays
-    /// editable and undoable (spec 034 FR-006a).
+    /// `previous` (the configuration in the file, and the states waiting
+    /// undos go back to) had that account in the same state; a file that
+    /// already holds one stays editable and undoable (spec 034 FR-006a, spec
+    /// 050 FR-006).
     public func checkNoNewSharedDefault(comparedTo previous: [Configuration], paths: Paths = Paths()) throws {
         let before = Set(previous.flatMap { $0.blankDirectoriesOnSharedDefault(paths: paths) }.map { "\($0.harness.rawValue)|\($0.accountId)" })
         guard let added = blankDirectoriesOnSharedDefault(paths: paths)

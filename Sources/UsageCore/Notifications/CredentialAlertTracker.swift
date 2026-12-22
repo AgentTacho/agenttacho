@@ -28,6 +28,8 @@ public struct CredentialAlertTracker: Sendable {
         /// presenter knows whether it reached Notification Center (it may
         /// be queued, or dropped without an app bundle or permission).
         var delivered = false
+        /// The wait for the expiry delay was noted (spec 050 FR-019).
+        var notedDelay = false
     }
 
     private struct State {
@@ -40,6 +42,9 @@ public struct CredentialAlertTracker: Sendable {
         /// refreshes that started before this time were computed for the
         /// previous directory and do not count (FR-004).
         var notBefore: Date?
+        /// Such an ignored result was noted, or no directory change is known
+        /// that a note could name (spec 050 FR-019).
+        var notedIgnoredResult = false
     }
 
     /// An account that can get credential notifications (FR-001, FR-002).
@@ -53,9 +58,20 @@ public struct CredentialAlertTracker: Sendable {
 
     private let paths: Paths
     private var states: [String: State] = [:]
+    /// Lines for sign-in problems that lead to no notification, not yet
+    /// handed out (spec 050 FR-019, research R10).
+    private var notes: [String] = []
 
     public init(paths: Paths = Paths()) {
         self.paths = paths
+    }
+
+    /// Returns and clears the diagnostic log lines of the sign-in problems
+    /// that led to no notification (spec 050 FR-019, contracts/log-lines.md):
+    /// the reason, the account id and the kind, never credential data.
+    public mutating func takeNotes() -> [String] {
+        defer { notes = [] }
+        return notes
     }
 
     /// The events for one snapshot. Preliminary snapshots (saved values at
@@ -82,8 +98,14 @@ public struct CredentialAlertTracker: Sendable {
     /// for a refresh (spec 014 FR-012, research R5). Removed accounts and
     /// changed directories are handled here too; a refresh that started
     /// before `now` does not set the baseline of a changed account (FR-004).
-    public mutating func configurationChanged(_ configuration: Configuration, now: Date = Date()) -> [CredentialAlertEvent] {
-        configurationPass(eligibleAccounts(configuration), notify: configuration.notifySignInProblems, changedAt: now)
+    /// `previous` is the configuration before the save: it tells a changed
+    /// directory apart while no result has arrived yet (spec 050 FR-019).
+    public mutating func configurationChanged(_ configuration: Configuration, previous: Configuration? = nil,
+                                              now: Date = Date()) -> [CredentialAlertEvent] {
+        let eligible = eligibleAccounts(configuration)
+        let before = Self.identities(previous.map(eligibleAccounts) ?? [])
+        let moved = eligible.filter { item in before[item.account.id].map { $0 != item.identity } ?? false }
+        return configurationPass(eligible, notify: configuration.notifySignInProblems, changedAt: now, moved: Set(moved.map(\.account.id)))
     }
 
     // MARK: Transitions (data-model.md)
@@ -97,6 +119,9 @@ public struct CredentialAlertTracker: Sendable {
         var health = health
         if let notBefore = state.notBefore {
             if now < notBefore {
+                if !state.notedIgnoredResult, note("result from before the directory change", item, health) {
+                    state.notedIgnoredResult = true
+                }
                 health = nil
             } else {
                 state.notBefore = nil
@@ -111,6 +136,7 @@ public struct CredentialAlertTracker: Sendable {
         }
         guard let previous = state.health else {
             state.health = health
+            note("already failing at the first result", item, health)
             return []
         }
         if health == .working {
@@ -139,12 +165,26 @@ public struct CredentialAlertTracker: Sendable {
     /// notifies at most once, whatever its kind changes to (FR-006). With
     /// the switch off, the due notification is only suppressed, and the
     /// episode still counts as notified (FR-012).
-    private func notifyIfDue(_ episode: inout Episode, item: Eligible, now: Date, notify: Bool) -> [CredentialAlertEvent] {
-        guard !episode.notified, isDue(episode.health, now: now), let alert = alert(for: item, health: episode.health) else { return [] }
+    private mutating func notifyIfDue(_ episode: inout Episode, item: Eligible, now: Date, notify: Bool) -> [CredentialAlertEvent] {
+        guard !episode.notified else { return [] }
+        guard isDue(episode.health, now: now) else {
+            if !episode.notedDelay { episode.notedDelay = note("expired, waiting for the delay", item, episode.health) }
+            return []
+        }
+        guard let alert = alert(for: item, health: episode.health) else { return [] }
         episode.notified = true
         guard notify else { return [.suppressed(alert)] }
         episode.delivered = true
         return [.deliver(alert)]
+    }
+
+    /// Notes why a failing health leads to no notification; false, without
+    /// a line, for a working or unchanged one (spec 050 FR-019).
+    @discardableResult
+    private mutating func note(_ reason: String, _ item: Eligible, _ health: CredentialHealth?) -> Bool {
+        guard let health, let alert = alert(for: item, health: health) else { return false }
+        notes.append("credential not sent (\(reason)): \(alert.accountId) \(alert.kind.rawValue)")
+        return true
     }
 
     /// Rejected and missing sign-ins notify at once (FR-003, FR-006); an
@@ -161,20 +201,26 @@ public struct CredentialAlertTracker: Sendable {
     /// Accounts no longer configured, no longer eligible, or with another
     /// identity lose their state, withdrawing a delivered notification
     /// (FR-004, FR-008). With the switch off, every delivered notification
-    /// is withdrawn; its episode stays notified (FR-012).
-    private mutating func configurationPass(_ eligible: [Eligible], notify: Bool, changedAt: Date?) -> [CredentialAlertEvent] {
-        let identities = Dictionary(eligible.map { ($0.account.id, $0.identity) }, uniquingKeysWith: { first, _ in first })
+    /// is withdrawn; its episode stays notified (FR-012). `moved` are the
+    /// accounts known to have another directory although they have no state.
+    private mutating func configurationPass(_ eligible: [Eligible], notify: Bool, changedAt: Date?, moved: Set<String> = []) -> [CredentialAlertEvent] {
+        let identities = Self.identities(eligible)
         var events: [CredentialAlertEvent] = []
+        var moved = moved
         for id in states.keys.sorted() {
             guard let state = states[id], identities[id] != state.identity else { continue }
+            moved.insert(id)
             if state.episode?.delivered == true {
                 events.append(.withdraw(accountId: id))
             }
             states[id] = nil
         }
         if let changedAt {
+            // Without a state every account is fenced, also one whose
+            // directory did not change; that is no reason to name then.
             for item in eligible where states[item.account.id] == nil {
-                states[item.account.id] = State(identity: item.identity, notBefore: changedAt)
+                states[item.account.id] = State(identity: item.identity, notBefore: changedAt,
+                                                notedIgnoredResult: !moved.contains(item.account.id))
             }
         }
         if !notify {
@@ -187,6 +233,10 @@ public struct CredentialAlertTracker: Sendable {
     }
 
     // MARK: Accounts
+
+    private static func identities(_ eligible: [Eligible]) -> [String: String] {
+        Dictionary(eligible.map { ($0.account.id, $0.identity) }, uniquingKeysWith: { first, _ in first })
+    }
 
     /// Claude subscription accounts and Codex subscription accounts with
     /// live limits on, in configuration order (FR-001, FR-002). Bar

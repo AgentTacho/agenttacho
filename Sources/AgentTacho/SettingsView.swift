@@ -7,58 +7,53 @@ import UsageCore
 /// restored, and changes take effect as they are made. There are no Save,
 /// Cancel or Revert buttons.
 ///
-/// Edits go to a draft. After a short pause the draft is validated through
-/// the store's validator (FR-031) and written when it is valid. An invalid
-/// draft is not applied; the reason is shown at the bottom of the window
-/// until the input is fixed. Each applied change can be undone with ⌘Z.
+/// Edits go to a draft. After a short pause what changed is merged into the
+/// configuration in the file, validated through the store's validator
+/// (FR-031) and written when it is valid (spec 050 FR-001). A refused change
+/// is not applied; the reason is shown at the bottom of the window until the
+/// input or the file is fixed. Each applied change can be undone with ⌘Z.
+/// The decisions are `SettingsSession`'s; this view binds and forwards.
 struct SettingsView: View {
     let model: AppModel
 
-    @State private var draft: Configuration
-    /// The configuration last written (or loaded), the baseline for undo.
-    @State private var applied: Configuration
+    @State private var session: SettingsSession
     @State private var problem: String?
+    /// The delayed apply of the last edit, nil once it ran.
     @State private var pendingApply: Task<Void, Never>?
-    /// The configuration the last undo restored (exactly what was applied
-    /// before the undone change), set until the next apply. It is the state
-    /// the user sees: the placement rules judge the draft against it, not
-    /// against the undone state, and an edit made on top of it within the
-    /// debounce can be undone back to it. Applying it unchanged registers
-    /// no new undo step (spec 008 FR-014, research R3).
-    @State private var undoTarget: Configuration?
+    /// The hosting window, to notice that it closes.
+    @State private var window: NSWindow?
     @AppStorage("settingsPane") private var pane = "general"
     @Environment(\.undoManager) private var undoManager
 
     init(model: AppModel) {
         self.model = model
-        _draft = State(initialValue: model.configuration)
-        _applied = State(initialValue: model.configuration)
+        _session = State(initialValue: SettingsSession(state: model.configurationState))
     }
 
     var body: some View {
         VStack(spacing: 0) {
             TabView(selection: $pane) {
-                GeneralSettingsTab(draft: $draft)
+                GeneralSettingsTab(draft: $session.draft)
                     .tabItem { Label("General", systemImage: "gear") }
                     .tag("general")
                 // Second, directly after General (spec 008 FR-009).
-                MenuBarSettingsTab(draft: $draft, model: model)
+                MenuBarSettingsTab(draft: $session.draft, model: model)
                     .padding(20)
                     .tabItem { Label("Menu Bar", systemImage: "menubar.rectangle") }
                     .tag("menubar")
                 // The effective prices feed the Value as pop-up of an own
                 // budget without an amount (spec 043 FR-018).
-                AccountSettingsView(draft: $draft, prices: model.effectivePrices(overrides: draft.priceOverrides))
+                AccountSettingsView(draft: $session.draft, prices: model.effectivePrices(overrides: session.draft.priceOverrides))
                     .padding(20)
                     .tabItem { Label("Accounts", systemImage: "person.2") }
                     .tag("accounts")
                 // The effective prices feed a group's Price tokens as pop-up
                 // too (spec 044 FR-016).
-                GroupSettingsView(draft: $draft, prices: model.effectivePrices(overrides: draft.priceOverrides))
+                GroupSettingsView(draft: $session.draft, prices: model.effectivePrices(overrides: session.draft.priceOverrides))
                     .padding(20)
                     .tabItem { Label("Groups", systemImage: "dollarsign.circle") }
                     .tag("groups")
-                PriceSettingsTab(draft: $draft, model: model)
+                PriceSettingsTab(draft: $session.draft, model: model)
                     .padding(20)
                     .tabItem { Label("Prices", systemImage: "tag") }
                     .tag("prices")
@@ -76,7 +71,7 @@ struct SettingsView: View {
             .textFieldStyle(.roundedBorder)
             // The thresholds editors read in the draft's direction and
             // redraw when it changes (spec 030 FR-015).
-            .environment(\.displayDirection, draft.displayDirection)
+            .environment(\.displayDirection, session.draft.displayDirection)
 
             if let problem {
                 Divider()
@@ -91,26 +86,35 @@ struct SettingsView: View {
             }
         }
         .frame(width: 720, height: 560)
-        .onChange(of: draft) { _, _ in scheduleApply() }
-        .onChange(of: model.configuration) { _, newValue in
-            // A hand edit of config.json reloaded by the app: take it over
-            // when there is no unapplied edit in the window.
-            if draft == applied, newValue != applied {
-                applied = newValue
-                draft = newValue
-                // The reloaded file is now what the user sees.
-                undoTarget = nil
-            } else if newValue != applied {
-                // A headline window clicked in the dropdown while edits are
-                // pending: carry it into every state the window keeps, so
-                // it is neither a Settings edit nor an undo step, and a
-                // later apply keeps it (spec 027 FR-010, research R7).
-                applied = applied.keepingHeadlineChoices(of: newValue)
-                draft = draft.keepingHeadlineChoices(of: newValue)
-                undoTarget = undoTarget?.keepingHeadlineChoices(of: newValue)
-            }
+        .onChange(of: session.draft) { _, _ in scheduleApply() }
+        // An undo may leave the draft as it is, when the file kept its own
+        // values; it still has to reach the file and the log.
+        .onChange(of: session.undos) { _, _ in scheduleApply() }
+        // A hand edit of config.json a refresh picked up, or a headline
+        // window clicked in the dropdown (spec 050 FR-004, spec 027 FR-010).
+        // The app's current pair, not the argument, which can be older.
+        .onChange(of: model.configurationState) { _, _ in session.takeOver(model.configurationState) }
+        // A refused change is tried again after each refresh, so it is
+        // applied once the file is valid again (spec 050 FR-006).
+        .onChange(of: model.refreshResults) { _, _ in
+            if session.retriesAfterRefresh(problemShown: problem != nil, applyPending: pendingApply != nil) { applyNow() }
         }
-        .onDisappear { applyNow() }
+        // macOS only hides the Settings window: the view lives on and gets
+        // no onDisappear, so the window itself is watched.
+        .background(WindowAccessor(window: $window))
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
+            if let window, (note.object as? NSWindow) === window { windowCloses() }
+        }
+    }
+
+    /// A pending change is applied now. One that is refused is lost with the
+    /// window; the retry after a refresh must not write it later. The line
+    /// under the tabs is gone too, so the log tells (spec 050, edge case
+    /// "The file is broken when the Settings window closes").
+    private func windowCloses() {
+        if let error = applyNow() { model.logDroppedSettingsChange(error) }
+        session.discardEdits()
+        problem = nil
     }
 
     /// Applies after a short pause so typing does not write on every key.
@@ -123,61 +127,32 @@ struct SettingsView: View {
         }
     }
 
-    private func applyNow() {
+    /// Returns the error of a refused change.
+    @discardableResult
+    private func applyNow() -> (any Error)? {
         pendingApply?.cancel()
-        // A group left without members stays (spec 009 FR-002). The
-        // placement rules of the arrangement compare the candidate with the
-        // state the user last saw (spec 008 FR-004a to FR-008, FR-014).
-        // The headline windows are the dropdown's: a draft taken before a
-        // click there never writes the old choice back (spec 027 FR-010).
-        let candidate = draft.settingsCandidate(applied: applied, undoTarget: undoTarget)
-            .keepingHeadlineChoices(of: model.configuration)
-        // What the user saw before this edit: an undo's target until it is
-        // applied, otherwise the last applied configuration.
-        let shown = undoTarget ?? applied
-        guard candidate != applied else {
-            // Nothing to write. An undo edited straight back to the applied
-            // state still gets its undo step back to what the user saw.
-            if candidate != shown { registerUndo(restoring: shown) }
-            // A reorder back to the default order stores nothing (spec 008
-            // FR-004a): drop the draft's copy of that order, so the draft
-            // matches what is applied again. Other differences stay.
-            var withoutOrder = draft
-            withoutOrder.arrangement = candidate.arrangement
-            if draft != candidate, withoutOrder == candidate { draft = candidate }
+        pendingApply = nil
+        session.takeOver(model.configurationState)
+        guard let change = session.change() else {
             problem = nil
-            undoTarget = nil
-            return
+            return nil
         }
         do {
-            // A cleared subscription directory may not start sharing the
-            // default with another account; one loaded that way stays
-            // editable, and an undo may restore it (spec 034 FR-006a).
-            try candidate.checkNoNewSharedDefault(comparedTo: [applied] + (undoTarget.map { [$0] } ?? []))
-            try model.saveConfiguration(candidate)
-            applied = candidate
-            undoTarget = nil
-            if candidate != draft { draft = candidate }
+            let result = try model.saveConfiguration(change)
+            if let step = session.saved(result) { registerUndo(step) }
             problem = nil
-            // Applying an undo as it is registers nothing; any other change
-            // can be undone back to what the user saw before it.
-            if candidate != shown {
-                registerUndo(restoring: shown)
-            }
-        } catch let error as ConfigurationError {
-            problem = error.message
+            return nil
         } catch {
-            problem = error.localizedDescription
+            problem = (error as? ConfigurationError)?.message ?? error.localizedDescription
+            return error
         }
     }
 
-    private func registerUndo(restoring previous: Configuration) {
+    private func registerUndo(_ step: UndoStep) {
         guard let undoManager else { return }
-        let draftBinding = $draft
-        let target = $undoTarget
+        let session = $session
         undoManager.registerUndo(withTarget: model) { _ in
-            target.wrappedValue = previous
-            draftBinding.wrappedValue = previous
+            session.wrappedValue.undo(step)
         }
         undoManager.setActionName("Settings Change")
     }

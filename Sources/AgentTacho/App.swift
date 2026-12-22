@@ -56,7 +56,13 @@ final class AppModel {
     /// The dropdown's pace line, nil while every pace is at the base or
     /// adaptive refresh is off (spec 016 FR-016).
     private(set) var paceStatus: RefreshPaceStatus?
-    private(set) var configuration: Configuration
+    /// The configuration the app runs on, and whether it only stands in for
+    /// a broken file; always taken over together (spec 050 research R5).
+    private(set) var configurationState: ConfigStore.State
+    var configuration: Configuration { configurationState.configuration }
+    /// Counts the published refresh results, so the Settings window can try
+    /// a refused change again after each (spec 050 FR-006, research R6).
+    private(set) var refreshResults = 0
     /// The stored imports, updated after every apply or removal.
     private(set) var importedPrices: ImportedPrices
     /// Set when the stored imports could not be read at launch (FR-027);
@@ -83,6 +89,9 @@ final class AppModel {
     /// True once a snapshot from a refresh (not the early result from saved
     /// values) arrived (spec 010 FR-015).
     @ObservationIgnored private var sawRefreshResult = false
+    /// Whether the login item was brought in line with the configuration
+    /// (spec 050 FR-007).
+    @ObservationIgnored private var loginItem = LoginItemReconciliation()
     /// Created in `init`, not on first use, so the notification click
     /// handler exists before any click (spec 014 FR-013).
     @ObservationIgnored private let notifications: NotificationPresenter
@@ -116,9 +125,11 @@ final class AppModel {
         let reader = SecurityToolCredentialReader(paths: paths)
         let store = ConfigStore(fileURL: paths.configFileURL, makeDefault: {
             // FR-034: first launch without a file gets a subscription account
-            // when the default keychain item exists.
+            // when the default keychain item exists. The same default stands
+            // in for a file that is broken at launch, without being written
+            // (spec 050 FR-006, FR-007).
             let hasCredentials = reader.hasDefaultCredential()
-            log.append(source: "config", message: "no configuration file, creating default (credentials found: \(hasCredentials))")
+            log.append(source: "config", message: "no configuration file that can be read, using the default (credentials found: \(hasCredentials))")
             return ConfigStore.makeDefault(hasDefaultCredentials: hasCredentials)
         })
         #endif
@@ -134,7 +145,7 @@ final class AppModel {
         }
         self.importedPriceStore = priceStore
         self.coordinator = RefreshCoordinator(configStore: store, log: log, resolver: WindowResolver(), aggregator: Aggregator())
-        self.configuration = store.current
+        self.configurationState = store.state
         self.credentialTracker = CredentialAlertTracker(paths: paths)
         self.resetTicketTracker = ResetTicketExpiryTracker(store: UserDefaultsResetTicketNoticeStore(defaults: .standard))
         self.updater = Updater(log: log)
@@ -143,6 +154,12 @@ final class AppModel {
         // is posted (spec 030 FR-016).
         self.notifications = NotificationPresenter(log: log, direction: { store.current.displayDirection },
                                                    notifyFreeResetExpiry: { store.current.notifyFreeResetExpiry })
+
+        // A reminder counts as delivered once the system accepted it (spec
+        // 050 FR-014).
+        notifications.onReminderOutcome = { [weak self] alert, outcome in
+            self?.resetTicketTracker.record(outcome, for: alert)
+        }
 
         startConsumingSnapshots()
         observeWake()
@@ -290,21 +307,28 @@ final class AppModel {
         NSWorkspace.shared.open(paths.logFileURL)
     }
 
-    /// Validates and writes a configuration from the settings window, which
-    /// applies changes as they are made. Only changes that affect what a
+    /// Applies a change from the settings window, which applies changes as
+    /// they are made, on top of the configuration in the file (spec 050
+    /// FR-001); throws when the file is broken or the result is not valid,
+    /// and then nothing is written. Only changes that affect what a
     /// refresh computes trigger one; icon, name, visibility and
     /// threshold edits just redraw from the existing snapshot. Only
     /// subscription changes may call the usage endpoint; all other
-    /// data-relevant edits re-price locally.
-    func saveConfiguration(_ config: Configuration) throws {
+    /// data-relevant edits re-price locally. A hand edit this read found is
+    /// taken over with its effects, also when nothing had to be written.
+    func saveConfiguration(_ change: SettingsChange) throws -> SettingsResult {
         let previous = configuration
-        try configStore.save(config)
-        configuration = config
+        let applied = Result { try configStore.applySettings(change) }
+        logLoadNotes()
+        let result = try applied.get()
+        let config = result.configuration
+        configurationState = configStore.state
         updateCountdownPresentation()
         let refresh = config.needsRefresh(comparedTo: previous)
         let trigger: RefreshTrigger = config.needsNetworkRefresh(comparedTo: previous) ? .settings : .local
-        log.append(source: "config", message: "saved from settings: \(config.accounts.count) account(s), \(config.groups.count) group(s), interval \(config.refreshIntervalSeconds) s"
-                   + (refresh ? ", refresh \(trigger.rawValue)" : ", display only"))
+        for line in ConfigurationLogText.lines(for: result, refresh: refresh ? trigger : nil) {
+            log.append(source: "config", message: line)
+        }
         // The interval or the toggle causes no refresh; the timer is
         // re-armed instead (spec 016 research R10).
         if config.refreshIntervalSeconds != currentInterval || config.adaptiveRefresh != currentAdaptive {
@@ -315,18 +339,38 @@ final class AppModel {
         // (spec 014 FR-012, research R5). The demo build sends none (spec
         // 024 FR-008).
         #if !AGENTTACHO_DEMO
-        let credentialEvents = credentialTracker.configurationChanged(config)
+        let credentialEvents = credentialTracker.configurationChanged(config, previous: previous)
+        logNotificationNotes(credentialTracker.takeNotes())
         if !credentialEvents.isEmpty {
             notifications.handle(credentialEvents)
         }
         // A changed login ignores the tickets of refreshes already running
-        // (spec 033 FR-014).
-        resetTicketTracker.configurationChanged(config)
+        // (spec 033 FR-014); the switch turned off settles the reminders
+        // that wait for permission (spec 050 FR-014).
+        let expiryEvents = resetTicketTracker.configurationChanged(config)
+        if !expiryEvents.isEmpty {
+            notifications.handle(expiryEvents)
+        }
         #endif
         updater.apply(automatic: config.checksForUpdates)
         if refresh {
             let coordinator = self.coordinator
             Task { await coordinator.requestRefresh(trigger: trigger) }
+        }
+        return result
+    }
+
+    /// The Settings window closed on a change that could not be applied.
+    func logDroppedSettingsChange(_ error: any Error) {
+        log.append(source: "config", message: ConfigurationLogText.droppedWithWindow(error))
+    }
+
+    /// The notes of a file read by a save or a headline click go to the log
+    /// at once, before the line of the save itself; a refresh logs those of
+    /// its own read (spec 050 FR-008, FR-017).
+    private func logLoadNotes() {
+        for note in configStore.takeLoadNotes() {
+            log.append(source: "config", message: note)
         }
     }
 
@@ -343,9 +387,13 @@ final class AppModel {
     func setHeadline(accountId: String, choice: HeadlineChoice?) {
         let shown = configuration.settingHeadline(choice, accountId: accountId)
         do {
-            let written = try configStore.update { $0.settingHeadline(choice, accountId: accountId) }
+            let update = Result { try configStore.update { $0.settingHeadline(choice, accountId: accountId) } }
+            logLoadNotes()
+            let written = try update.get()
             if shown != configuration {
-                configuration = shown
+                // The placeholder flag stays with the configuration shown
+                // here; the next refresh brings both (spec 050 research R5).
+                configurationState.configuration = shown
                 updateCountdownPresentation()
             }
             guard written != nil else { return }
@@ -566,8 +614,9 @@ final class AppModel {
         let firstSnapshot = !snapshot.isPreliminary && !sawRefreshResult
         if !snapshot.isPreliminary { sawRefreshResult = true }
         self.snapshot = snapshot
-        let config = configStore.current
-        self.configuration = config
+        configurationState = configStore.state
+        let config = configuration
+        refreshResults += 1
         updateCountdownPresentation()
         // The adaptive timer counts from the last refresh of any trigger and
         // the last endpoint calls, so every snapshot re-arms it (spec 016
@@ -581,10 +630,13 @@ final class AppModel {
         // Starts the update schedule after launch from the loaded setting, and
         // follows hand edits of config.json (spec 013 FR-002).
         updater.apply(automatic: config.checksForUpdates)
-        if firstSnapshot {
-            // Reconcile the system state with the saved preference once per launch.
+        if loginItem.isDue(isPreliminary: snapshot.isPreliminary, isPlaceholder: configurationState.isPlaceholder) {
+            // Reconcile the system state with the saved preference once per
+            // launch, never with a placeholder (spec 050 FR-007).
             log.append(source: "app", message: "start at login: configured \(config.startAtLogin), system status \(startAtLoginStatus.rawValue)")
             applyStartAtLogin(config.startAtLogin)
+        }
+        if firstSnapshot {
             // Ask for notification permission now, not on the first crossing.
             notifications.prepare()
         }
@@ -594,6 +646,7 @@ final class AppModel {
         // They follow the refreshes that run; adaptive refresh adds none
         // for them (spec 016 FR-015).
         let crossings = thresholdTracker.observe(snapshot: snapshot, configuration: config)
+        logNotificationNotes(thresholdTracker.takeNotes())
         if !crossings.isEmpty {
             for crossing in crossings {
                 log.append(source: "notifications", message: "crossing: \(crossing.entityName) \(crossing.windowKind.displayName) \(crossing.threshold)% (now \(crossing.percent)%)")
@@ -608,16 +661,26 @@ final class AppModel {
         demo?.snapshotApplied(snapshot, items: barItems, display: config.levelDisplay)
         #else
         let credentialEvents = credentialTracker.observe(snapshot: snapshot, configuration: config)
+        logNotificationNotes(credentialTracker.takeNotes())
         if !credentialEvents.isEmpty {
             notifications.handle(credentialEvents)
         }
         // Free limit reset reminders, measured against the current clock;
         // the demo build sends none either (spec 033 FR-014, FR-018).
-        let expiryEvents = resetTicketTracker.observe(snapshot: snapshot, configuration: config, now: Date())
+        let expiryEvents = resetTicketTracker.observe(snapshot: snapshot, configuration: config,
+                                                      isPlaceholder: configurationState.isPlaceholder, now: Date())
         if !expiryEvents.isEmpty {
             notifications.handle(expiryEvents)
         }
         #endif
+    }
+
+    /// The trackers' lines for decisions that led to no notification (spec
+    /// 050 FR-019, FR-020).
+    private func logNotificationNotes(_ notes: [String]) {
+        for note in notes {
+            log.append(source: "notifications", message: note)
+        }
     }
 
     /// Restarts the refresh timer (FR-024). With adaptive refresh off it is

@@ -110,8 +110,22 @@ public struct ThresholdTracker: Sendable {
     }
 
     private var states: [Key: State] = [:]
+    /// Lines for decisions without a notification, not yet handed out (spec
+    /// 050 FR-020, research R10).
+    private var notes: [String] = []
+    /// The recorded ends whose ignored earlier window was noted, by account
+    /// id and window name. Apart from the states, so toggling live limits
+    /// does not repeat the line (spec 050 FR-020, FR-021).
+    private var notedCodexEnds: [String: [Date]] = [:]
 
     public init() {}
+
+    /// Returns and clears the diagnostic log lines of the decisions that led
+    /// to no notification (spec 050 FR-020, contracts/log-lines.md).
+    public mutating func takeNotes() -> [String] {
+        defer { notes = [] }
+        return notes
+    }
 
     /// Sorted ids with at least one tracked window.
     public var trackedEntityIds: [String] {
@@ -232,8 +246,10 @@ public struct ThresholdTracker: Sendable {
         case same
         /// A new window of an existing state: compare with 0 (FR-001).
         case reset
-        /// Older data for subscription and Codex windows (a known end
-        /// earlier than the recorded one): ignored, the state is kept.
+        /// A known end earlier than the recorded one. A Codex window's is
+        /// older data: ignored, the state is kept (spec 050 FR-013). A
+        /// Claude window's comes from another login or a correction, since
+        /// it has a single source: a new baseline (FR-012).
         case older
         /// Record a baseline without notifying: a member set change (spec
         /// 004 FR-015) or a changed credential directory or Codex home, both
@@ -251,7 +267,7 @@ public struct ThresholdTracker: Sendable {
             return state.windowStart == windowStart && abs(state.windowEnd.timeIntervalSince(windowEnd)) <= tolerance ? .same : .reset
         }
         // Subscription and Codex windows: only a later known end is a reset,
-        // so values that alternate between two ends notify at most once.
+        // so Codex values that alternate between two ends notify at most once.
         let known = state.windowEnd != .distantFuture
         if known != (windowEnd != .distantFuture) { return .rebaseline }
         let delta = windowEnd.timeIntervalSince(state.windowEnd)
@@ -266,7 +282,8 @@ public struct ThresholdTracker: Sendable {
     /// notify once (spec 015 FR-001, amending spec 001 FR-028 and FR-029);
     /// a member set change, a changed `source` (credential directory or
     /// Codex home) or a gained or lost reset time re-baselines (spec 015
-    /// FR-002); an older end is ignored (research R1).
+    /// FR-002); an older end re-baselines a Claude window and is ignored for
+    /// a Codex one, each with a note (spec 050 FR-012, FR-013, FR-020).
     private mutating func evaluate(key: Key, entityName: String, windowStart: Date? = nil, windowEnd: Date, percent: Int,
                                    thresholds: [Int], memberIds: [String]? = nil, source: String? = nil,
                                    windowEndTolerance: TimeInterval = 0) -> [ThresholdCrossing] {
@@ -281,8 +298,12 @@ public struct ThresholdTracker: Sendable {
                 state.windowStart = windowStart
                 state.windowEnd = windowEnd
                 state.lastPercent = 0
-            case .older:
+            case .older where key.scope == .codexPlan:
+                noteIgnoredCodexWindow(key, entityName: entityName, recordedEnd: existing.windowEnd)
                 return []
+            case .older:
+                notes.append("window moved earlier, new baseline without a notification: \(Configuration.clipped(entityName)) \(key.windowKind.displayName)")
+                state = fresh
             case .rebaseline:
                 state = fresh
             }
@@ -297,6 +318,17 @@ public struct ThresholdTracker: Sendable {
         state.lastPercent = percent
         states[key] = state
         return result
+    }
+
+    /// One line per account, window and recorded end in a run (spec 050
+    /// FR-020). Live and local values of one window differ by seconds, so
+    /// ends within the tolerance are the same.
+    private mutating func noteIgnoredCodexWindow(_ key: Key, entityName: String, recordedEnd: Date) {
+        let window = "\(key.entityId)|\(key.windowKind.displayName)"
+        let noted = notedCodexEnds[window, default: []]
+        guard !noted.contains(where: { abs($0.timeIntervalSince(recordedEnd)) <= Self.codexResetTolerance }) else { return }
+        notedCodexEnds[window] = noted + [recordedEnd]
+        notes.append("earlier window ignored: \(Configuration.clipped(entityName)) \(key.windowKind.displayName)")
     }
 
     /// Whole-number percents greater than 0, deduplicated, ascending.

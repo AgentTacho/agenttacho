@@ -1307,9 +1307,14 @@ func decodeGroup(_ json: String) throws -> BudgetGroup {
         #expect(config.levelColor == .text)
     }
 
-    /// Consistent with `startAtLogin`: a wrong type is a decoding error.
-    @Test func nonBooleanShowLevelSymbolsIsADecodingError() {
-        #expect(throws: DecodingError.self) { try decodeConfig(#"{ "showLevelSymbols": "yes" }"#) }
+    /// Spec 050 FR-008 (amends spec 012 FR-002): a wrong type is the
+    /// default, off; every other setting stays in effect (US1 scenario 7).
+    @Test func nonBooleanShowLevelSymbolsReadsAsOff() throws {
+        let (config, notes) = try decodeWithNotes(#"{ "showLevelSymbols": "yes", "levelColor": "pill", "refreshIntervalSeconds": 600 }"#)
+        #expect(config.showLevelSymbols == false)
+        #expect(config.levelColor == .pill)
+        #expect(config.refreshIntervalSeconds == 600)
+        #expect(notes == ["showLevelSymbols is not a boolean, using false"])
     }
 
     /// FR-003, clarification 3: both keys are written on save, and an
@@ -1607,7 +1612,7 @@ func decodeGroup(_ json: String) throws -> BudgetGroup {
         #expect(notes.isEmpty)
     }
 
-    /// FR-001: unlike other booleans, a wrong type never makes the
+    /// FR-001: a wrong type never makes the
     /// configuration invalid; it behaves as on with exactly one note.
     @Test(arguments: [#""yes""#, "3", "null"])
     func nonBooleanDecodesAsOnWithANote(value: String) throws {
@@ -2100,12 +2105,12 @@ func decodeGroup(_ json: String) throws -> BudgetGroup {
     /// The Settings window's candidate, built from a draft taken before a
     /// click in the dropdown, keeps that click when it is applied (FR-010,
     /// research R7).
-    @Test func settingsCandidateFromAnOldDraftKeepsANewerChoice() throws {
+    @Test func anOldDraftKeepsANewerChoice() throws {
         let applied = try decodeConfig(Self.json())
         var draft = applied
         draft.accounts[1].displayName = "ChatGPT Pro"
         let current = applied.settingHeadline(.claude(.fiveHour), accountId: "acc-claude")
-        let candidate = draft.settingsCandidate(applied: applied, undoTarget: nil).keepingHeadlineChoices(of: current)
+        let candidate = draft.reconcilingArrangement(previous: applied).keepingHeadlineChoices(of: current)
         #expect(Self.choices(candidate) == [.claude(.fiveHour), nil])
         #expect(candidate.account(id: "acc-codex")?.displayName == "ChatGPT Pro")
         #expect(!candidate.needsRefresh(comparedTo: current))
@@ -3230,6 +3235,63 @@ extension AdditionalSessionDirectoryCodingTests {
         let attributor = Attributor(configuration: config, paths: Paths(home: URL(fileURLWithPath: "/Users/tester")))
         #expect(attributor.accountId(for: makeRaw(requestId: "", model: "gateway-(a"), rawLine: "{}",
                                      fileConfigDirectory: "/Users/tester/.claude") == nil)
+    }
+}
+
+/// Spec 050 FR-008: a value that is not a boolean reads as the key's
+/// default with one note, for the five switches that had a strict check.
+@Suite struct LenientSwitchTests {
+    struct Switch: Sendable, CustomTestStringConvertible {
+        let key: String
+        let fallback: Bool
+        let value: @Sendable (Configuration) -> Bool
+        var testDescription: String { key }
+    }
+
+    static let switches = [
+        Switch(key: "showsRunOutMarker", fallback: true) { $0.showsRunOutMarker },
+        Switch(key: "showLevelSymbols", fallback: false) { $0.showLevelSymbols },
+        Switch(key: "showResetCountdown", fallback: true) { $0.showResetCountdown },
+        Switch(key: "notifySignInProblems", fallback: true) { $0.notifySignInProblems },
+        Switch(key: "notifyFreeResetExpiry", fallback: true) { $0.notifyFreeResetExpiry },
+    ]
+
+    private func decode(_ json: String) throws -> (Configuration, [String]) {
+        let notes = ConfigurationLoadNotes()
+        let decoder = JSONDecoder()
+        decoder.userInfo[ConfigurationLoadNotes.userInfoKey] = notes
+        return (try decoder.decode(Configuration.self, from: Data(json.utf8)), notes.notes)
+    }
+
+    @Test(arguments: switches, [#""yes""#, "3", "1", "{}", "[true]", "null"])
+    func aWrongTypeIsTheDefaultWithOneNote(item: Switch, value: String) throws {
+        let (config, notes) = try decode(#"{ "\#(item.key)": \#(value), "refreshIntervalSeconds": 600 }"#)
+        #expect(item.value(config) == item.fallback)
+        #expect(notes == ["\(item.key) is not a boolean, using \(item.fallback)"])
+        // All other settings are in effect (SC-003), and the configuration
+        // equals one without the key, so the next save replaces the value.
+        #expect(config == Configuration(refreshIntervalSeconds: 600))
+        try config.validate()
+    }
+
+    @Test(arguments: switches)
+    func aMissingKeyIsTheDefaultWithoutANote(item: Switch) throws {
+        let (config, notes) = try decode("{}")
+        #expect(item.value(config) == item.fallback)
+        #expect(notes.isEmpty)
+    }
+
+    @Test(arguments: switches, [true, false])
+    func aBooleanDecodesAsGivenWithoutANote(item: Switch, value: Bool) throws {
+        let (config, notes) = try decode(#"{ "\#(item.key)": \#(value) }"#)
+        #expect(item.value(config) == value)
+        #expect(notes.isEmpty)
+    }
+
+    /// Guessing a default would change the login item (spec 050,
+    /// Assumptions).
+    @Test func startAtLoginStaysStrict() {
+        #expect(throws: DecodingError.self) { try decodeConfig(#"{ "startAtLogin": "yes" }"#) }
     }
 }
 

@@ -293,6 +293,92 @@ import Testing
             == [.withdraw(accountId: "codex")])
     }
 
+    // MARK: Notes for silent decisions (spec 050 FR-019, FR-021)
+
+    /// US3 scenario 4: once per baseline, over many refreshes.
+    @Test func aFailingBaselineIsNotedOnce() {
+        for (failing, kind) in [("rejected", "rejected"), ("missing", "notSignedIn")] {
+            var tracker = CredentialAlertTracker(paths: Self.paths)
+            _ = Self.run([failing], tracker: &tracker)
+            #expect(tracker.takeNotes() == ["credential not sent (already failing at the first result): claude \(kind)"])
+            _ = Self.run([failing, failing, "offline", "rejected", "missing"], tracker: &tracker)
+            #expect(tracker.takeNotes().isEmpty)
+        }
+    }
+
+    /// An expired sign-in inside its delay: once per episode, not when the
+    /// notification follows, and again for the next episode.
+    @Test func anExpiryInsideItsDelayIsNotedOncePerEpisode() {
+        var tracker = CredentialAlertTracker(paths: Self.paths)
+        let expired = Self.entry("expired", expiresAt: Self.t0.addingTimeInterval(Self.hour))
+        let line = "credential not sent (expired, waiting for the delay): claude expired"
+        _ = Self.feed([(0, Self.entry("ok")), (2 * Self.hour, expired), (3 * Self.hour, expired), (4 * Self.hour, Self.entry("offline")),
+                       (5 * Self.hour, nil), (6 * Self.hour, expired)], tracker: &tracker)
+        #expect(tracker.takeNotes() == [line])
+        let due = Self.feed([(25 * Self.hour, expired), (26 * Self.hour, expired)], tracker: &tracker)
+        #expect(due[0] == [Self.deliver(.expired)])
+        #expect(tracker.takeNotes().isEmpty)
+        let again = Self.entry("expired", expiresAt: Self.t0.addingTimeInterval(28 * Self.hour))
+        _ = Self.feed([(27 * Self.hour, Self.entry("ok")), (29 * Self.hour, again), (30 * Self.hour, again)], tracker: &tracker)
+        #expect(tracker.takeNotes() == [line])
+    }
+
+    /// A result of a refresh that started before the directory change: once
+    /// per change.
+    @Test func anIgnoredResultIsNotedOncePerChange() {
+        var tracker = CredentialAlertTracker(paths: Self.paths)
+        _ = Self.run(["ok"], tracker: &tracker)
+        func change(_ directory: String, at offset: TimeInterval, results: [String]) -> [String] {
+            let moved = Self.config([Self.claude(directory: directory)])
+            _ = tracker.configurationChanged(moved, now: Self.t0.addingTimeInterval(offset))
+            for state in results {
+                #expect(tracker.observe(snapshot: Self.snapshot(at: offset - 10, claude: ["claude": Self.entry(state)]), configuration: moved).isEmpty)
+            }
+            return tracker.takeNotes()
+        }
+        let line = "credential not sent (result from before the directory change): claude rejected"
+        #expect(change("~/.claude-other", at: 1000, results: ["rejected", "rejected"]) == [line])
+        #expect(change("~/.claude-third", at: 2000, results: ["rejected"]) == [line])
+        // A working sign-in is no problem that needs explaining.
+        #expect(change("~/.claude-fourth", at: 3000, results: ["ok", "offline"]).isEmpty)
+    }
+
+    /// A save during the first refresh fences its result, whatever it
+    /// changed. Only a changed directory is named as the reason; the
+    /// baseline line follows with the next result.
+    @Test func aSaveBeforeTheFirstResultNamesOnlyADirectoryChange() {
+        let before = Self.config([Self.claude()]), moved = Self.config([Self.claude(directory: "~/.claude-other")])
+        let baseline = "credential not sent (already failing at the first result): claude rejected"
+        let ignored = "credential not sent (result from before the directory change): claude rejected"
+        for (saves, lines) in [([before], [baseline]), ([moved], [ignored, baseline]), ([before, moved, moved], [ignored, baseline])] {
+            var tracker = CredentialAlertTracker(paths: Self.paths)
+            var previous = before
+            for saved in saves {
+                #expect(tracker.configurationChanged(saved, previous: previous, now: Self.t0.addingTimeInterval(10)).isEmpty)
+                previous = saved
+            }
+            for offset in [0.0, 5, 300, 600] {
+                #expect(tracker.observe(snapshot: Self.snapshot(at: offset, claude: ["claude": Self.entry("rejected")]), configuration: previous).isEmpty)
+            }
+            #expect(tracker.takeNotes() == lines)
+        }
+    }
+
+    /// An hour of working refreshes and a delivered problem leave no note,
+    /// and no line holds the directory or an account's name.
+    @Test func aWorkingSignInLeavesNoNote() {
+        var tracker = CredentialAlertTracker(paths: Self.paths)
+        _ = Self.run(Array(repeating: "ok", count: 12) + ["rejected", "rejected", "ok"], tracker: &tracker)
+        #expect(tracker.takeNotes().isEmpty)
+        var failing = CredentialAlertTracker(paths: Self.paths)
+        let c = Self.config([Self.claude(), Self.codex()])
+        _ = failing.observe(snapshot: Self.snapshot(claude: ["claude": Self.entry("rejected")], codex: ["codex": Self.codexEntry("keychain")]), configuration: c)
+        let notes = failing.takeNotes()
+        #expect(notes == ["credential not sent (already failing at the first result): claude rejected",
+                          "credential not sent (already failing at the first result): codex notReadable"])
+        #expect(!notes.contains { $0.contains(".claude-work") || $0.contains("Work") })
+    }
+
     // MARK: Expiry delay (FR-005, FR-006)
 
     static let hour: TimeInterval = 3600

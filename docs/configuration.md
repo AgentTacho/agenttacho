@@ -2,6 +2,10 @@
 
 Everything lives in one JSON file, `~/.config/agenttacho/config.json`. The settings window (the Settings icon at the bottom of the dropdown, or ⌘,) writes it, and you can edit it by hand. The app picks up changes at the next refresh. If the file is invalid, the dropdown says so and the last valid configuration stays active.
 
+You can edit the file while the settings window is open. Settings changes only what you changed there and leaves the rest of the file as it is at that moment. If you changed the same setting in both places, or the same account, group or manual price, the value from Settings wins and the log names it. ⌘Z in Settings takes back the change you made there and keeps later edits of the file.
+
+Settings never writes over a file it cannot read. It shows "Not applied" with the reason, keeps your change in the window, and applies it at the next refresh after you repaired the file. A save writes the whole file in AgentTacho's own format, so keys it does not know and your formatting are lost. If `config.json` is a symbolic link, the save goes to its target and the link stays.
+
 ```json
 {
   "version": 1,
@@ -63,6 +67,18 @@ Claude and Codex subscription accounts take an optional `headlineWindow`: the pr
 The optional `levelColor` key sets how the bar shows levels: `"text"` (the default) colors the value orange at the first threshold and red at the second one or at a real limit, such as 100% or a reached Codex limit, `"pill"` draws the entry on an orange or red background, and `"off"` uses no color. `showLevelSymbols` (default `false`) adds the `⚠` and `‼` symbols. An unknown `levelColor` value falls back to `"text"` and is noted in the log.
 
 The optional `showResetCountdown` key (default `true`) controls **Show time until reset at a limit** in Settings > Menu Bar. With `false`, the menu bar and preview show the selected window's percentage at a real limit.
+
+These five switches read a value of the wrong type as their default:
+
+| Key | Default | In Settings |
+|---|---|---|
+| `showsRunOutMarker` | `true` | Menu Bar: Show ↗ or ↑ when an entry will run out before it resets |
+| `showLevelSymbols` | `false` | Menu Bar: Mark levels with ⚠ / ‼ |
+| `showResetCountdown` | `true` | Menu Bar: Show time until reset at a limit |
+| `notifySignInProblems` | `true` | General > Notifications: Notify when a sign-in stops working |
+| `notifyFreeResetExpiry` | `true` | General > Notifications: Notify before a free limit reset expires |
+
+A value other than `true` or `false`, such as `"yes"`, a number or `null`, counts as the default. The log names the key and the default used, everything else in the file stays in effect, and the next save replaces the value or leaves the key out. `startAtLogin` is stricter: a value of the wrong type makes the file invalid, because a guess would change your login item.
 
 The optional `displayDirection` key sets how limits and budgets read, like **Show usage as** in Settings > General > Appearance: `"used"` (the default) counts up from 0% to 100%, `"remaining"` counts down from 100%. Thresholds are stored in used percent either way, so a first notification shown as "20% left" is stored as 80, and switching never changes when a notification fires. An unknown value reads as `"used"` and is noted in the log.
 
