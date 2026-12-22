@@ -659,6 +659,338 @@ func makeTempDirectory(_ name: String) throws -> URL {
         currentExampleJSON.replacingOccurrences(of: "\"refreshIntervalSeconds\": 300", with: "\"refreshIntervalSeconds\": \(seconds)")
     }
 
+    // MARK: applySettings (spec 050 FR-001 to FR-006)
+
+    /// A store that has read `config` from a file in a new folder.
+    private func loadedStore(_ name: String, _ config: Configuration) throws -> (store: ConfigStore, file: URL, dir: URL) {
+        let dir = try makeTempDirectory(name)
+        let file = dir.appendingPathComponent("config.json")
+        try writeByHand(config, to: file)
+        let store = ConfigStore(fileURL: file)
+        #expect(store.load().1 == nil)
+        _ = store.takeLoadNotes()
+        return (store, file, dir)
+    }
+
+    /// A hand edit: other bytes and another date, not through the store.
+    private func writeByHand(_ config: Configuration, to file: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        try encoder.encode(config).write(to: file)
+        try bumpModificationDate(file)
+    }
+
+    private func onDisk(_ file: URL) throws -> Configuration {
+        try JSONDecoder().decode(Configuration.self, from: Data(contentsOf: file))
+    }
+
+    private static func settingsBase() -> Configuration { ConfigurationMergeTests.base() }
+
+    private static func changed(_ config: Configuration, _ change: (inout Configuration) -> Void) -> Configuration {
+        ConfigurationMergeTests.changed(config, change)
+    }
+
+    /// US1 scenario 1: an account added by hand and an interval changed in
+    /// Settings before the next refresh are both in the file.
+    @Test func aHandEditAndASettingsChangeAreBothInTheFile() throws {
+        let base = Self.settingsBase()
+        let (store, file, dir) = try loadedStore("apply-both", base)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try writeByHand(Self.changed(base) { $0.accounts.append(ArrangementReconcileTests.newSubscription("hand")) }, to: file)
+
+        let result = try store.applySettings(SettingsChange(base: base, window: Self.changed(base) { $0.refreshIntervalSeconds = 600 }))
+        #expect(result.written)
+        #expect(result.conflicts.isEmpty)
+        #expect(result.before.refreshIntervalSeconds == 300)
+        #expect(result.before.account(id: "hand") != nil)
+        let saved = try onDisk(file)
+        #expect(saved.refreshIntervalSeconds == 600)
+        #expect(saved.account(id: "hand") != nil)
+        #expect(saved == result.configuration)
+        #expect(store.current == result.configuration)
+    }
+
+    /// US1 scenarios 3 and 4: the Settings value wins and is named, and
+    /// different accounts are no conflict.
+    @Test func aConflictIsNamedAndDifferentAccountsAreNone() throws {
+        let base = Self.settingsBase()
+        let (store, file, dir) = try loadedStore("apply-conflict", base)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try writeByHand(Self.changed(base) {
+            $0.levelColor = .off
+            $0.accounts[0].displayName = "By hand"
+        }, to: file)
+        let window = Self.changed(base) {
+            $0.levelColor = .pill
+            $0.accounts[2].displayName = "In Settings"
+        }
+        let result = try store.applySettings(SettingsChange(base: base, window: window, carriedConflicts: ["displayDirection"]))
+        #expect(result.conflicts == ["displayDirection", "levelColor"])
+        let saved = try onDisk(file)
+        #expect(saved.levelColor == .pill)
+        #expect(saved.accounts.map(\.displayName) == ["By hand", "Member one", "In Settings"])
+    }
+
+    /// US1 scenario 5, SC-002: a broken file is never written, and the
+    /// error is the read error.
+    @Test func aBrokenFileStaysByteForByte() throws {
+        let base = Self.settingsBase()
+        let (store, file, dir) = try loadedStore("apply-broken", base)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let window = Self.changed(base) { $0.refreshIntervalSeconds = 600 }
+        for broken in ["{ not json", "{ \"refreshIntervalSeconds\": 5 }", "{ \"startAtLogin\": \"yes\" }", ""] {
+            try Data(broken.utf8).write(to: file)
+            let error = #expect(throws: ConfigurationError.self) { try store.applySettings(SettingsChange(base: base, window: window)) }
+            #expect(try Data(contentsOf: file) == Data(broken.utf8))
+            #expect(store.load().1 == error)
+            #expect(store.current == base)
+            #expect(try Data(contentsOf: file) == Data(broken.utf8))
+        }
+        // Repaired without another date: the next change goes through.
+        try writeByHand(base, to: file)
+        #expect(try store.applySettings(SettingsChange(base: base, window: window)).written)
+    }
+
+    /// Broken at launch: refused until it is repaired; then the edit of a
+    /// placeholder account is discarded and the others are applied (FR-004).
+    @Test func aFileBrokenAtLaunchIsWrittenOnlyOnceItIsValid() throws {
+        let dir = try makeTempDirectory("apply-placeholder")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("config.json")
+        let broken = Data("{ not json".utf8)
+        try broken.write(to: file)
+        let store = ConfigStore(fileURL: file, makeDefault: { ConfigStore.makeDefault(hasDefaultCredentials: true) })
+        _ = store.load()
+        let state = store.state
+        #expect(state.isPlaceholder)
+        let change = SettingsChange(base: state.configuration, window: Self.changed(state.configuration) {
+            $0.accounts[0].displayName = "Edited"
+            $0.refreshIntervalSeconds = 600
+        }, baseIsPlaceholder: true)
+        #expect(throws: ConfigurationError.self) { try store.applySettings(change) }
+        #expect(try Data(contentsOf: file) == broken)
+        // A relaunch leaves it alone too (SC-002).
+        _ = ConfigStore(fileURL: file).load()
+        #expect(try Data(contentsOf: file) == broken)
+
+        // Deleted: there is no valid configuration to start from, so it is
+        // refused as well and nothing is created.
+        try FileManager.default.removeItem(at: file)
+        #expect(throws: ConfigurationError.self) { try store.applySettings(change) }
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+
+        try writeByHand(Self.settingsBase(), to: file)
+        let result = try store.applySettings(change)
+        #expect(result.configuration == Self.changed(Self.settingsBase()) { $0.refreshIntervalSeconds = 600 })
+        #expect(result.conflicts.isEmpty)
+        #expect(!store.state.isPlaceholder)
+    }
+
+    /// Missing after a valid read: starts from the last valid configuration
+    /// and writes the file again.
+    @Test func aDeletedFileIsWrittenAgain() throws {
+        let base = Self.settingsBase()
+        let (store, file, dir) = try loadedStore("apply-deleted", base)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.removeItem(at: file)
+        #expect(store.load().1 != nil)
+        let window = Self.changed(base) { $0.refreshIntervalSeconds = 600 }
+        #expect(try store.applySettings(SettingsChange(base: base, window: window)).written)
+        #expect(try onDisk(file) == window)
+        #expect(store.load().1 == nil)
+    }
+
+    /// The default could not be written at first launch: a change tries
+    /// again, since there is no user file to protect.
+    @Test func aDefaultThatCouldNotBeWrittenIsWrittenWithTheChange() throws {
+        let dir = try makeTempDirectory("apply-unwritten")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let blocker = dir.appendingPathComponent("blocker")
+        try Data().write(to: blocker)
+        let file = blocker.appendingPathComponent("config.json")
+        let store = ConfigStore(fileURL: file)
+        #expect(store.load().1 != nil)
+        #expect(!store.state.isPlaceholder)
+        let change = SettingsChange(base: store.current, window: Self.changed(store.current) { $0.refreshIntervalSeconds = 600 })
+        #expect(throws: (any Error).self) { try store.applySettings(change) }
+
+        try FileManager.default.removeItem(at: blocker)
+        #expect(try store.applySettings(change).written)
+        #expect(try onDisk(file).refreshIntervalSeconds == 600)
+    }
+
+    @Test func beforeAnyLoadAMissingFileIsCreatedFirst() throws {
+        let dir = try makeTempDirectory("apply-unloaded")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("config.json")
+        let store = ConfigStore(fileURL: file, makeDefault: { ConfigStore.makeDefault(hasDefaultCredentials: true) })
+        let result = try store.applySettings(SettingsChange(base: Configuration(), window: Configuration(refreshIntervalSeconds: 600)))
+        #expect(result.configuration.accounts.count == 1)
+        #expect(try onDisk(file) == result.configuration)
+        #expect(result.configuration.refreshIntervalSeconds == 600)
+    }
+
+    /// US1 scenario 8: Undo reverts the Settings change and keeps the hand
+    /// edit; a setting changed by hand since is named instead.
+    @Test func undoKeepsALaterHandEdit() throws {
+        let base = Self.settingsBase()
+        let (store, file, dir) = try loadedStore("apply-undo", base)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let first = try store.applySettings(SettingsChange(base: base, window: Self.changed(base) {
+            $0.refreshIntervalSeconds = 600
+            $0.levelColor = .pill
+        }))
+        let step = UndoStep(before: first.before, after: first.configuration)
+        try writeByHand(Self.changed(first.configuration) {
+            $0.displayDirection = .remaining
+            $0.levelColor = .off
+        }, to: file)
+
+        let result = try store.applySettings(SettingsChange(undos: [step], base: base, window: base))
+        #expect(result.notReverted == ["levelColor"])
+        #expect(result.conflicts.isEmpty)
+        #expect(result.before == result.configuration)
+        let saved = try onDisk(file)
+        #expect(saved.refreshIntervalSeconds == 300)
+        #expect(saved.displayDirection == .remaining)
+        #expect(saved.levelColor == .off)
+    }
+
+    // MARK: Checks for saving
+
+    /// The combination is not valid: the hand edit removed the group the
+    /// Settings change adds an account to.
+    @Test func anInvalidCombinationWritesNothing() throws {
+        let base = Self.settingsBase()
+        let (store, file, dir) = try loadedStore("apply-invalid", base)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try writeByHand(Self.changed(base) { $0.groups.remove(at: 1) }, to: file)
+        let bytes = try Data(contentsOf: file)
+        let window = Self.changed(base) {
+            $0.accounts.append(Account(id: "new", displayName: "New", kind: .tokenBased(TokenBasedSettings(groupId: "h"))))
+        }
+        let error = #expect(throws: ConfigurationError.self) { try store.applySettings(SettingsChange(base: base, window: window)) }
+        #expect(error?.kind == .unknownGroup)
+        #expect(try Data(contentsOf: file) == bytes)
+        #expect(store.current.groups.count == 1)
+    }
+
+    /// Spec 038 FR-008: a file with an invalid pattern loads, but blocks
+    /// every save from Settings until it is corrected.
+    @Test func anInvalidPatternInTheFileBlocksASave() throws {
+        let dir = try makeTempDirectory("apply-pattern")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("config.json")
+        try Data(SessionKindStorageTests.json(
+            #""sessionKind": "otherProvider", "condition": { "field": "model", "operator": "regex", "text": "^gateway-(a" }"#).utf8).write(to: file)
+        let bytes = try Data(contentsOf: file)
+        let store = ConfigStore(fileURL: file)
+        let base = store.load().0
+        #expect(throws: ConfigurationError(kind: .condition, message: #"Account "Lab gateway": the regular expression is not valid"#)) {
+            try store.applySettings(SettingsChange(base: base, window: Self.changed(base) { $0.refreshIntervalSeconds = 600 }))
+        }
+        #expect(try Data(contentsOf: file) == bytes)
+    }
+
+    /// Input that decoding would drop is refused with today's messages, not
+    /// lost silently (research R1).
+    @Test func refusedInputThrowsAndLeavesTheFile() throws {
+        let base = Self.settingsBase()
+        let (store, file, dir) = try loadedStore("apply-refused", base)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let bytes = try Data(contentsOf: file)
+        let inputs: [(ConfigurationError.Kind, String, (inout Configuration) -> Void)] = [
+            (.sessionDirectoryEntry, #"OpenCode data directory "lab/*/opencode""#, { $0.openCodeDirectories = ["lab/*/opencode"] }),
+            (.sessionDirectoryEntry, #"Additional session directory "~/*/claude" of account "Max""#, { $0.accounts[0].kind.additionalSessionDirectories = ["~/*/claude"] }),
+            (.condition, #"Account "Member one": the condition needs a text"#, {
+                $0.accounts[1].kind = .tokenBased(TokenBasedSettings(groupId: "g", sessionKind: .claudeCodeVertex,
+                                                                     condition: MatchCondition(field: .model, operator: .contains, text: " ")))
+            }),
+        ]
+        for (kind, message, edit) in inputs {
+            let error = #expect(throws: ConfigurationError.self) { try store.applySettings(SettingsChange(base: base, window: Self.changed(base, edit))) }
+            #expect(error?.kind == kind)
+            #expect(error?.message.hasPrefix(message) == true)
+            #expect(try Data(contentsOf: file) == bytes)
+        }
+    }
+
+    /// Spec 034 FR-006a: two accounts on the default directory do not block
+    /// a save when the file has them or an undo restores them, but a
+    /// Settings change may not create them.
+    @Test func aSharedDefaultDirectoryIsOnlyRefusedWhenItIsNew() throws {
+        var shared = Self.settingsBase()
+        shared.accounts = [
+            Account(id: "one", displayName: "One", kind: .subscription(SubscriptionSettings(credentialDirectory: "~/.claude"))),
+            Account(id: "two", displayName: "Two", kind: .subscription(SubscriptionSettings(credentialDirectory: ""))),
+        ]
+        let (store, file, dir) = try loadedStore("apply-shared", shared)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(try store.applySettings(SettingsChange(base: shared, window: Self.changed(shared) { $0.refreshIntervalSeconds = 600 })).written)
+
+        let current = store.current
+        let fixed = try store.applySettings(SettingsChange(base: current, window: Self.changed(current) {
+            $0.accounts[1].kind = .subscription(SubscriptionSettings(credentialDirectory: "~/.other"))
+        }))
+        let bytes = try Data(contentsOf: file)
+        let error = #expect(throws: ConfigurationError.self) {
+            try store.applySettings(SettingsChange(base: fixed.configuration, window: Self.changed(fixed.configuration) {
+                $0.accounts[1].kind = .subscription(SubscriptionSettings(credentialDirectory: ""))
+            }))
+        }
+        #expect(error?.kind == .duplicateCredentialDirectory)
+        #expect(try Data(contentsOf: file) == bytes)
+
+        let undo = SettingsChange(undos: [UndoStep(before: fixed.before, after: fixed.configuration)], base: fixed.before, window: fixed.before)
+        #expect(try store.applySettings(undo).configuration == fixed.before)
+    }
+
+    // MARK: Nothing to write
+
+    @Test func anUnchangedResultWritesNothing() throws {
+        let base = Self.settingsBase()
+        let (store, file, dir) = try loadedStore("apply-same", base)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let window = Self.changed(base) { $0.refreshIntervalSeconds = 600 }
+        // The hand edit already holds the change, in another format.
+        try writeByHand(window, to: file)
+        let bytes = try Data(contentsOf: file)
+        let result = try store.applySettings(SettingsChange(base: base, window: window))
+        #expect(!result.written)
+        #expect(result.configuration == window)
+        #expect(result.before == window)
+        #expect(try Data(contentsOf: file) == bytes)
+    }
+
+    /// Research R1, SC-008: the condition a Directory only account keeps in
+    /// memory survives a hand edit that changes nothing in effect, is no
+    /// conflict, and is back after an undo.
+    @Test func aConditionKeptInMemorySurvivesAFormattingOnlyEdit() throws {
+        let base = Self.settingsBase()
+        let (store, file, dir) = try loadedStore("apply-memory", base)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let kept = Self.changed(base) {
+            $0.accounts[1].kind = .tokenBased(TokenBasedSettings(groupId: "g", sessionKind: .claudeCodeDirectoryOnly,
+                                                                 condition: MatchCondition(field: .model, operator: .contains, text: "glm")))
+        }
+        #expect(try store.applySettings(SettingsChange(base: base, window: kept)).configuration == kept)
+
+        try writeByHand(kept, to: file)
+        #expect(store.load().0 == kept)
+        // Another entry edited by hand does not lose it either.
+        try writeByHand(Self.changed(kept) { $0.accounts[0].displayName = "By hand" }, to: file)
+
+        let removed = Self.changed(kept) { $0.accounts.remove(at: 1) }
+        let result = try store.applySettings(SettingsChange(base: kept, window: removed))
+        #expect(result.conflicts.isEmpty)
+        #expect(result.before == Self.changed(kept) { $0.accounts[0].displayName = "By hand" })
+
+        let undone = try store.applySettings(SettingsChange(undos: [UndoStep(before: result.before, after: result.configuration)],
+                                                            base: result.before, window: result.before))
+        #expect(undone.configuration == result.before)
+        #expect(undone.notReverted.isEmpty)
+    }
+
     private func bumpModificationDate(_ file: URL, by seconds: TimeInterval = 2) throws {
         let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
         let mtime = attrs[.modificationDate] as! Date

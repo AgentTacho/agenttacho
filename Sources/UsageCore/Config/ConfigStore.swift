@@ -1,5 +1,53 @@
 import Foundation
 
+/// What the Settings window asks the store to write (spec 050 FR-001,
+/// data-model.md "SettingsChange and SettingsResult").
+public struct SettingsChange: Equatable, Sendable {
+    /// Undone steps that are not in the file yet, oldest first (FR-005).
+    public var undos: [UndoStep]
+    /// What the window showed before the user's edit.
+    public var base: Configuration
+    /// What the window shows now.
+    public var window: Configuration
+    /// `base` is the placeholder configuration (FR-004).
+    public var baseIsPlaceholder: Bool
+    /// Conflicts found while a hand edit was taken over into the window,
+    /// logged by the save that applies them (FR-004).
+    public var carriedConflicts: Set<String>
+
+    public init(undos: [UndoStep] = [], base: Configuration, window: Configuration,
+                baseIsPlaceholder: Bool = false, carriedConflicts: Set<String> = []) {
+        self.undos = undos
+        self.base = base
+        self.window = window
+        self.baseIsPlaceholder = baseIsPlaceholder
+        self.carriedConflicts = carriedConflicts
+    }
+}
+
+/// What applying a `SettingsChange` did.
+public struct SettingsResult: Equatable, Sendable {
+    /// The file's configuration with the undos merged in: what an undo of
+    /// this change goes back to (research R2).
+    public let before: Configuration
+    /// The configuration in effect now, written or already in the file.
+    public let configuration: Configuration
+    /// Settings changed in the file and in the window, sorted (FR-003).
+    public let conflicts: [String]
+    /// Settings an undo left as the file has them, sorted (FR-005).
+    public let notReverted: [String]
+    /// False when the file already held the result.
+    public let written: Bool
+
+    public init(before: Configuration, configuration: Configuration, conflicts: [String], notReverted: [String], written: Bool) {
+        self.before = before
+        self.configuration = configuration
+        self.conflicts = conflicts
+        self.notReverted = notReverted
+        self.written = written
+    }
+}
+
 /// Loads and saves the configuration file, keeping the last valid
 /// configuration when the file on disk is broken (FR-033).
 public final class ConfigStore: @unchecked Sendable {
@@ -20,6 +68,8 @@ public final class ConfigStore: @unchecked Sendable {
     /// True while the default stands in for a file that was already broken
     /// at launch (spec 050 FR-007, research R5).
     private var isPlaceholder = false
+    /// True when the last read found nothing at the path.
+    private var isMissing = false
     /// Notes of the most recent successful file read, not yet handed out
     /// (spec 012 FR-003).
     private var pendingLoadNotes: [String] = []
@@ -83,6 +133,51 @@ public final class ConfigStore: @unchecked Sendable {
         return updated
     }
 
+    /// Applies a change made in the Settings window to the configuration in
+    /// the file at this moment, in one step under the store's lock (spec 050
+    /// FR-001, data-model.md "File states"):
+    /// - a broken file is never written, its read error is thrown (FR-006);
+    /// - a file deleted since a valid one was read or written, or whose
+    ///   default could not be written, is written again from the last valid
+    ///   configuration; after the placeholder it is refused;
+    /// - waiting undos are reverted first, the file's changes winning
+    ///   (FR-005), then the window's change is merged in, the window winning
+    ///   (FR-003);
+    /// - the result must pass the checks for saving (spec 038 FR-008) and
+    ///   may not leave a directory field newly blank on a shared default
+    ///   (spec 034 FR-006a).
+    public func applySettings(_ change: SettingsChange) throws -> SettingsResult {
+        lock.lock(); defer { lock.unlock() }
+        let (file, error) = loadLocked(force: true)
+        if let error, !isMissing || isPlaceholder { throw error }
+
+        var before = file
+        var notReverted = Set<String>()
+        for step in change.undos {
+            let reverted = ConfigurationMerge.merge(base: step.after, window: step.before, file: before, policy: .fileWins)
+            before = reverted.configuration
+            notReverted.formUnion(reverted.conflicts)
+        }
+        var (base, window) = (change.base, change.window)
+        if change.baseIsPlaceholder {
+            (base, window) = ConfigurationMerge.droppingPlaceholder(base: base, window: window)
+        }
+        let merged = ConfigurationMerge.merge(base: base, window: window, file: before, policy: .windowWins)
+        let result = merged.configuration
+        let conflicts = change.carriedConflicts.union(merged.conflicts).sorted()
+
+        let writes = isMissing || !ConfigurationMerge.isSame(result, file)
+        if writes {
+            try result.checkNoNewSharedDefault(comparedTo: [file] + change.undos.map(\.before))
+            try result.validateForSaving()
+            try write(result)
+        } else {
+            // The same in the file; the window may know unstored values.
+            lastValid = result
+        }
+        return SettingsResult(before: before, configuration: result, conflicts: conflicts, notReverted: notReverted.sorted(), written: writes)
+    }
+
     /// Reads the file when needed (spec 050 research R4). Without `force`
     /// an unchanged modification date is enough to keep the configuration,
     /// but only after a successful read. With `force` the bytes are always
@@ -114,8 +209,11 @@ public final class ConfigStore: @unchecked Sendable {
             let notes = ConfigurationLoadNotes()
             let decoder = JSONDecoder()
             decoder.userInfo[ConfigurationLoadNotes.userInfoKey] = notes
-            let config = try decoder.decode(Configuration.self, from: data)
+            var config = try decoder.decode(Configuration.self, from: data)
             try config.validate()
+            if let lastValid {
+                config = ConfigurationMerge.keepingUnstoredValues(of: lastValid, in: config)
+            }
             // Kept only when the whole file decodes and validates (spec 012 FR-003).
             pendingLoadNotes = notes.notes
             accept(config, bytes: data, date: modificationDate, path: url.path)
@@ -132,6 +230,7 @@ public final class ConfigStore: @unchecked Sendable {
     /// Nothing at the path: the default is created before any load, and
     /// afterwards the last valid configuration is kept (FR-034).
     private func missingLocked() -> (Configuration, ConfigurationError?) {
+        isMissing = true
         if let lastValid {
             lastError = ConfigurationError(kind: .io, message: "Configuration file \(fileURL.path) is missing; keeping the last valid configuration.")
             return (lastValid, lastError)
@@ -152,6 +251,7 @@ public final class ConfigStore: @unchecked Sendable {
     /// placeholder when there is none (spec 050 FR-006, FR-007).
     private func failedLocked(_ error: ConfigurationError) -> (Configuration, ConfigurationError?) {
         lastError = error
+        isMissing = false
         if let lastValid { return (lastValid, error) }
         let config = makeDefaultConfiguration()
         lastValid = config
@@ -167,6 +267,7 @@ public final class ConfigStore: @unchecked Sendable {
         loadedModificationDate = date
         loadedPath = path
         isPlaceholder = false
+        isMissing = false
     }
 
     /// What is at the configuration path (spec 050 data-model.md "File

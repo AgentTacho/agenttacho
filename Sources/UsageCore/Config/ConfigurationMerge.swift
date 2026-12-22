@@ -84,6 +84,18 @@ public enum ConfigurationMerge {
         lhs == rhs || stored(lhs) == stored(rhs)
     }
 
+    /// `config`, just read from the file, with every account that is stored
+    /// the same as in `known` taken from there, so a value kept only in
+    /// memory survives an edit of the file (research R1).
+    static func keepingUnstoredValues(of known: Configuration, in config: Configuration) -> Configuration {
+        var copy = config
+        copy.accounts = config.accounts.map { account in
+            guard let other = known.account(id: account.id), stored(other) == stored(account) else { return account }
+            return other
+        }
+        return copy
+    }
+
     // MARK: Decision table
 
     private enum Decision {
