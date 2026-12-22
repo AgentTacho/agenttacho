@@ -346,6 +346,7 @@ final class AppModel {
         // 024 FR-008).
         #if !AGENTTACHO_DEMO
         let credentialEvents = credentialTracker.configurationChanged(config)
+        logNotificationNotes(credentialTracker.takeNotes())
         if !credentialEvents.isEmpty {
             notifications.handle(credentialEvents)
         }
@@ -661,6 +662,7 @@ final class AppModel {
         demo?.snapshotApplied(snapshot, items: barItems, display: config.levelDisplay)
         #else
         let credentialEvents = credentialTracker.observe(snapshot: snapshot, configuration: config)
+        logNotificationNotes(credentialTracker.takeNotes())
         if !credentialEvents.isEmpty {
             notifications.handle(credentialEvents)
         }
