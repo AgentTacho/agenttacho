@@ -428,6 +428,28 @@ import Testing
         #expect(result.conflicts.isEmpty)
     }
 
+    /// The position the user gave a new account by hand counts as a changed
+    /// order: overriding it is named (FR-003), also when the entries both
+    /// sides hold agree.
+    @Test func aReorderInTheWindowOverAPositionedNewAccountIsAConflict() {
+        let base = Self.ordered(["a:a", "g:g", "a:b", "g:h"])
+        func byHand(_ entries: [String]) -> Configuration {
+            Self.changed(base) {
+                $0.accounts.append(Order.newSubscription("hand"))
+                $0.arrangement = Order.arrangement(entries)
+            }
+        }
+        let window = Self.inWindow(base) { $0.arrangement = Order.arrangement(Self.handOrder, members: ["g": ["m1", "m2"], "h": ["n1"]]) }
+        for entries in [["a:hand", "a:a", "g:g", "a:b", "g:h"], ["g:h", "g:g", "a:hand", "a:b", "a:a"]] {
+            let result = Merge.merge(base: base, window: window, file: byHand(entries), policy: .windowWins)
+            #expect(Order.order(result.configuration) == Self.handOrder + ["a:hand"])
+            #expect(result.conflicts == ["arrangement"])
+        }
+        // Placed last by hand too: nothing is overridden.
+        let agreed = Merge.merge(base: base, window: window, file: byHand(Self.handOrder + ["a:hand"]), policy: .windowWins)
+        #expect(agreed.conflicts.isEmpty)
+    }
+
     // MARK: Undo (spec 050 FR-005, spec 008 FR-014, spec 009 FR-012)
 
     static func removals(_ before: Configuration) -> [Configuration] {

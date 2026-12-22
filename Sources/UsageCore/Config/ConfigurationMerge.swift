@@ -250,14 +250,15 @@ public enum ConfigurationMerge {
         if file.arrangement == base.arrangement && (policy == .fileWins || fileOrder == baseOrder) { return result }
 
         let reordered = !windowOrder.hasSameRelativeOrder(as: baseOrder)
-        let differs = !windowOrder.hasSameRelativeOrder(as: fileOrder)
         if reordered && policy == .windowWins {
-            // An entry added by hand is no order the window overrides (FR-003).
-            if differs && !fileOrder.hasSameRelativeOrder(as: baseOrder) { conflicts.insert(arrangementKey) }
+            // An account the file only gained is no order the window
+            // overrides, but the place it was given by hand is (FR-003).
+            let changedInFile = file.arrangement != base.arrangement || !fileOrder.hasSameRelativeOrder(as: baseOrder)
+            if changedInFile && !result.resolvedArrangement.hasSameRelativeOrder(as: fileOrder) { conflicts.insert(arrangementKey) }
             return result
         }
         // A reorder Undo cannot revert is named (FR-005).
-        if reordered && differs { conflicts.insert(arrangementKey) }
+        if reordered && !windowOrder.hasSameRelativeOrder(as: fileOrder) { conflicts.insert(arrangementKey) }
         result.arrangement = file.arrangement
         return result.reconcilingArrangement(previous: file)
     }

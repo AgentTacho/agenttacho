@@ -81,3 +81,12 @@ The app keeps the pair as one value, taken from the store together. A headline c
 ## R11. Lines without data
 
 **Decision**: in the coordinator's existing loops, an owner without an entry logs `<label> (<period>): no data` instead of being skipped. Label and period are the ones of the normal line.
+
+## Deviations
+
+Decisions of the implementation that differ from the design documents, each the smallest change that satisfies spec.md.
+
+- **The conflict `arrangement` needs a change in the file** (contracts/settings-merge.md "Saved order", rule 2). The contract names it whenever file and window resolve to different orders, which is also the case when the file only gained an account. FR-003 speaks of a setting changed on both sides, so the conflict is named only when the file's order was changed (another stored order, or entries of both in another relative order) and the result does not keep it.
+- **Undo names an order it cannot revert** (rule 3 is silent about it). FR-005 asks the log to name every setting that keeps the file's value, so a reverted reorder whose order was changed by hand since is named `arrangement`.
+- **Rule 1 of the saved order also compares the resolved orders.** Without a stored order, a reordered account list in the file changes the default order while the stored value and the entries stay equal; the window's complete order would have replaced it.
+- **The store keeps unstored values when it reads the file** (research R1). An account stored the same as the known one keeps its in-memory value at the read, not only in the merge, so an undo step's `before` has it too and Undo is exact.
