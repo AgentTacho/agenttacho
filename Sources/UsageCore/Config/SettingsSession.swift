@@ -68,6 +68,13 @@ public struct SettingsSession: Equatable, Sendable {
         carriedConflicts = []
     }
 
+    /// Goes back to the starting point: the window closes, and an edit or
+    /// undo that could not be applied is lost with it (spec 050, edge case
+    /// "The file is broken when the Settings window closes").
+    public mutating func discardEdits() {
+        self = SettingsSession(state: ConfigStore.State(configuration: applied, isPlaceholder: appliedIsPlaceholder))
+    }
+
     /// The change the store has to apply, nil when there is none. Then the
     /// draft also gives up an order that ended at the default one, which is
     /// not stored (spec 008 FR-004a), so it matches what is applied again.
@@ -81,7 +88,7 @@ public struct SettingsSession: Equatable, Sendable {
             return nil
         }
         // A value the user changed back since is no conflict any more.
-        let carried = carriedConflicts.intersection(ConfigurationMerge.changedNames(from: shown, to: candidate))
+        let carried = ConfigurationMerge.stillChanged(carriedConflicts, from: shown, to: candidate)
         return SettingsChange(undos: undos, base: shown, window: candidate, baseIsPlaceholder: appliedIsPlaceholder, carriedConflicts: carried)
     }
 

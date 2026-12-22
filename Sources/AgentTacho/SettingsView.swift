@@ -97,7 +97,13 @@ struct SettingsView: View {
         .onChange(of: model.refreshResults) { _, _ in
             if session.retriesAfterRefresh(problemShown: problem != nil, applyPending: pendingApply != nil) { applyNow() }
         }
-        .onDisappear { applyNow() }
+        // A change that is refused now is lost with the window; the retry
+        // after a refresh must not write it later.
+        .onDisappear {
+            applyNow()
+            session.discardEdits()
+            problem = nil
+        }
     }
 
     /// Applies after a short pause so typing does not write on every key.

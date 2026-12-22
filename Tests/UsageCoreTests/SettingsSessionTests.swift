@@ -105,6 +105,34 @@ import Testing
         #expect(try window.apply()?.conflicts == [])
     }
 
+    /// A list with a repeated model is one setting, and entry by entry
+    /// again once the repetition is gone: the conflict is still named.
+    @Test func aConflictOfARepeatedModelIsStillNamedOnceTheListIsUnique() throws {
+        var base = ConfigurationMergeTests.base()
+        base.priceOverrides = [ConfigurationMergeTests.price("opus", 1), ConfigurationMergeTests.price("opus", 2)]
+        let window = try Window(base)
+        window.edit { $0.priceOverrides.remove(at: 1) }
+        try window.editByHand { $0.priceOverrides = [ConfigurationMergeTests.price("opus", 3)] }
+        window.refresh()
+        #expect(try window.apply()?.conflicts == ["priceOverrides"])
+        #expect(try window.onDisk().priceOverrides.map(\.inputPerMTok) == [1])
+    }
+
+    /// Closing the window gives up an edit that could not be applied (spec
+    /// 050 edge case).
+    @Test func discardingForgetsARefusedEditAndAWaitingUndo() throws {
+        let window = try Window()
+        window.edit { $0.refreshIntervalSeconds = 600 }
+        try window.apply()
+        window.undo()
+        window.edit { $0.levelColor = .pill }
+        window.session.discardEdits()
+        #expect(!window.session.hasChanges)
+        #expect(window.session.change() == nil)
+        #expect(window.session.draft.refreshIntervalSeconds == 600)
+        #expect(window.session.draft.levelColor == .text)
+    }
+
     @Test func noConflictIsNamedOnceTheValueIsChangedBack() throws {
         let window = try Window()
         window.edit { $0.levelColor = .pill }

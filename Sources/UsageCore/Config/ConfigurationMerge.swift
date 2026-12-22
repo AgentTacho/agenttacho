@@ -79,6 +79,19 @@ public enum ConfigurationMerge {
         return names
     }
 
+    /// The conflicts whose setting or entry still differs between the two
+    /// (FR-004). A list is named as a whole while an id or model repeats in
+    /// it and by its entries otherwise, so either name stands for the other.
+    static func stillChanged(_ conflicts: Set<String>, from old: Configuration, to new: Configuration) -> Set<String> {
+        let changed = changedNames(from: old, to: new)
+        let lists = [(accountEntries.key, accountEntries.name("")), (groupEntries.key, groupEntries.name("")), (priceEntries.key, priceEntries.name(""))]
+        return conflicts.filter { name in
+            changed.contains(name) || lists.contains { key, prefix in
+                name == key ? changed.contains { $0.hasPrefix(prefix) } : name.hasPrefix(prefix) && changed.contains(key)
+            }
+        }
+    }
+
     /// True when both would be written to the file as the same bytes.
     public static func isSame(_ lhs: Configuration, _ rhs: Configuration) -> Bool {
         lhs == rhs || stored(lhs) == stored(rhs)
