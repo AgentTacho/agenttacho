@@ -42,7 +42,7 @@ import Testing
 
     /// Feeds the snapshots in order, without price changes.
     static func log(_ snapshots: [UsageSnapshot], from start: ObservationLog = ObservationLog()) -> ObservationLog {
-        snapshots.reduce(start) { $0.updated(with: $1, budgetPricesChanged: false) }
+        snapshots.reduce(start) { $0.updated(with: $1, budgetSpendMayHaveMoved: false) }
     }
 
     static func claudeLog(_ values: [(minutes: Double, percent: Double)], reset: Date = sevenReset) -> ObservationLog {
@@ -205,7 +205,8 @@ import Testing
         #expect(Self.usedPercents(next, .group("g")) == [30, 31])
     }
 
-    /// A price change discards the observations of budgets only.
+    /// A price change, or another set of records that count (spec 050
+    /// FR-010, FR-011), discards the observations of budgets only.
     @Test func priceChangeDiscardsBudgetsOnly() {
         func snap(_ minutes: Double, _ value: Double) -> UsageSnapshot {
             Self.snapshot(at: Self.at(minutes), subs: ["c": Self.claude(value, fetched: Self.at(minutes))],
@@ -214,7 +215,7 @@ import Testing
                                                   observed: Self.at(minutes))])
         }
         let base = Self.log([snap(0, 30)])
-        let repriced = base.updated(with: snap(10, 31), budgetPricesChanged: true)
+        let repriced = base.updated(with: snap(10, 31), budgetSpendMayHaveMoved: true)
         #expect(Self.usedPercents(repriced, .group("g")) == [31])
         #expect(Self.usedPercents(repriced, .accountBudget("o")) == [31])
         #expect(Self.usedPercents(repriced, Self.seven) == [30, 31])

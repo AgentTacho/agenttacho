@@ -3131,6 +3131,105 @@ actor ProbeCodexSource: EndpointGatedSource {
         #expect(Self.count(edited, Self.seven) == 3)
     }
 
+    // MARK: Spec 050: record sources (FR-010, FR-011, SC-004)
+
+    /// 21 (35%) and 45 (75%) of the group's 60 dollars.
+    static func spend(_ cost: Decimal) -> SourceOutput {
+        .records([makeRecord(id: "a", accountId: "acc-vertex", timestamp: isoDate("2026-10-12T10:00:00Z"), cost: cost)])
+    }
+
+    static func writeByHand(_ dir: URL, _ change: (inout Configuration) -> Void) throws {
+        let configURL = dir.appendingPathComponent("config.json")
+        var config = try JSONDecoder().decode(Configuration.self, from: Data(contentsOf: configURL))
+        change(&config)
+        let mtime = try FileManager.default.attributesOfItem(atPath: configURL.path)[.modificationDate] as! Date
+        try JSONEncoder().encode(config).write(to: configURL, options: .atomic)
+        try FileManager.default.setAttributes([.modificationDate: mtime.addingTimeInterval(5)], ofItemAtPath: configURL.path)
+    }
+
+    static func addDirectory(_ config: inout Configuration) {
+        config.accounts[1].kind.additionalSessionDirectories = ["~/.claude-lab"]
+    }
+
+    /// US2 scenario 1: a new session directory raises the spend. The jump is
+    /// no recent use; 15 minutes of new observations can show some again.
+    @Test func aNewSessionDirectoryIsNoRecentUse() async throws {
+        let clock = MutableClock(Self.start)
+        let (coordinator, dir) = try makeCoordinator(name: "burn-sources", clock: { clock.now() })
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let claude = StaticSource(name: "subscription", output: Self.claude(30, fetched: Self.start))
+        let logs = StaticSource(name: "sessionLogs", output: Self.spend(21))
+        await coordinator.register(claude)
+        await coordinator.register(logs)
+        // The first refresh after launch discards nothing.
+        _ = await coordinator.refreshAndWait()
+        for minutes in [10.0, 20, 30] {
+            clock.advance(10 * 60)
+            claude.output = Self.claude(30 + minutes / 10, fetched: clock.now())
+            _ = await coordinator.refreshAndWait()
+        }
+        #expect(Self.count(await coordinator.latestSnapshot, Self.group) == 4)
+
+        try Self.writeByHand(dir, Self.addDirectory)
+        logs.output = Self.spend(45)
+        clock.advance(5 * 60)
+        claude.output = Self.claude(34, fetched: clock.now())
+        let changed = await coordinator.refreshAndWait()
+        #expect(changed.groups["grp-vertex"]?.percent == 75)
+        #expect(Self.count(changed, Self.group) == 1)
+        #expect(changed.observations.recentRate(for: Self.group, now: changed.generatedAt) == nil)
+        // Plan windows keep theirs (FR-011).
+        #expect(Self.count(changed, Self.seven) == 5)
+
+        // Unchanged since: observations add up, and real use counts.
+        logs.output = Self.spend(54)
+        clock.advance(16 * 60)
+        let later = await coordinator.refreshAndWait()
+        #expect(Self.count(later, Self.group) == 2)
+        #expect(later.observations.recentRate(for: Self.group, now: later.generatedAt) != nil)
+    }
+
+    /// The records cannot be read in the refresh that sees the change: the
+    /// old observations must not meet the new spend later.
+    @Test func aFailingRecordSourceDuringTheChangeStillDiscards() async throws {
+        let clock = MutableClock(Self.start)
+        let (coordinator, dir) = try makeCoordinator(name: "burn-sources-failing", clock: { clock.now() })
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let logs = FakeLogSource()
+        logs.records = [makeRecord(id: "a", accountId: "acc-vertex", timestamp: isoDate("2026-10-12T10:00:00Z"), cost: 21)]
+        await coordinator.register(logs)
+        _ = await coordinator.refreshAndWait()
+
+        try Self.writeByHand(dir, Self.addDirectory)
+        logs.fail = true
+        clock.advance(10 * 60)
+        #expect(Self.count(await coordinator.refreshAndWait(), Self.group) == 0)
+
+        logs.fail = false
+        logs.records = [makeRecord(id: "a", accountId: "acc-vertex", timestamp: isoDate("2026-10-12T10:00:00Z"), cost: 45)]
+        clock.advance(10 * 60)
+        let recovered = await coordinator.refreshAndWait()
+        #expect(Self.count(recovered, Self.group) == 1)
+        #expect(recovered.observations.recentRate(for: Self.group, now: recovered.generatedAt) == nil)
+    }
+
+    /// A change that cannot move a record keeps the observations.
+    @Test func otherConfigurationChangesKeepTheObservations() async throws {
+        let clock = MutableClock(Self.start)
+        let (coordinator, dir) = try makeCoordinator(name: "burn-other", clock: { clock.now() })
+        defer { try? FileManager.default.removeItem(at: dir) }
+        await coordinator.register(StaticSource(name: "sessionLogs", output: Self.records))
+        _ = await coordinator.refreshAndWait()
+        try Self.writeByHand(dir) {
+            $0.accounts[1].displayName = "Renamed"
+            $0.groups[0].thresholds = [50]
+            $0.refreshIntervalSeconds = 600
+            $0.levelColor = .pill
+        }
+        clock.advance(10 * 60)
+        #expect(Self.count(await coordinator.refreshAndWait(), Self.group) == 2)
+    }
+
     /// A reprice requested while a refresh is in flight still discards the
     /// budget observations in the follow-up refresh that reprices.
     @Test func repriceDuringARefreshDiscardsInTheFollowUp() async throws {

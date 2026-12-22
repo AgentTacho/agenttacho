@@ -182,6 +182,13 @@ public actor RefreshCoordinator {
     /// True when the last `performRefresh` loaded other price overrides
     /// than the refresh before it (spec 017 FR-003, research R5).
     private var overridesChangedInLastRefresh = false
+    /// Which records counted in the previous refresh; nil before the first,
+    /// which counts as no change (spec 050 FR-010, research R7).
+    private var lastRecordSources: RecordSources?
+    /// True when the last `performRefresh` counted records by another
+    /// configuration than the refresh before it, so a budget's spend can
+    /// have jumped without use (spec 050 FR-010).
+    private var sourcesChangedInLastRefresh = false
 
     public private(set) var refreshCount = 0
     public private(set) var latestSnapshot: UsageSnapshot?
@@ -291,7 +298,7 @@ public actor RefreshCoordinator {
         // Restored values count as an observation when they are within the
         // lookback; there are no budgets, so prices do not matter (spec 017
         // FR-003, research R5).
-        observations = observations.updated(with: snapshot, budgetPricesChanged: false)
+        observations = observations.updated(with: snapshot, budgetSpendMayHaveMoved: false)
         snapshot.observations = observations
         previousSnapshot = snapshot
         continuation.yield(snapshot)
@@ -354,7 +361,7 @@ public actor RefreshCoordinator {
             var snapshot = await performRefresh(trigger: trigger, paceExemptSpacing: paceExemptSpacing, retryMerged: retryMerged,
                                                 manualMerged: manualMerged)
             let pricesChanged = pricesChangedBefore || pricesMayHaveChanged || overridesChangedInLastRefresh
-            observations = observations.updated(with: snapshot, budgetPricesChanged: pricesChanged)
+            observations = observations.updated(with: snapshot, budgetSpendMayHaveMoved: pricesChanged || sourcesChangedInLastRefresh)
             snapshot.observations = observations
             updateQuickRetry(after: snapshot, trigger: trigger)
             refreshCount += 1
@@ -397,6 +404,9 @@ public actor RefreshCoordinator {
         // 017 FR-003, research R5); the first refresh counts as no change.
         overridesChangedInLastRefresh = lastPriceOverrides.map { $0 != configuration.priceOverrides } ?? false
         lastPriceOverrides = configuration.priceOverrides
+        let counted = RecordSources(configuration)
+        sourcesChangedInLastRefresh = lastRecordSources.map { $0 != counted } ?? false
+        lastRecordSources = counted
         // Tolerated problems of the file, such as an unknown level color, go
         // to the diagnostic log only, never to a problem notice (spec 012 FR-003).
         for note in configStore.takeLoadNotes() {

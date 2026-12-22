@@ -95,12 +95,14 @@ struct ObservationLog: Equatable, Sendable {
     /// The log after `snapshot` (spec 017 FR-003, research R3, R4): every
     /// window and budget with a pace records its observation when it is
     /// later than the newest kept one; a moved reset, a lower used percent, a
-    /// changed budget amount, period or member list, or changed prices for
-    /// budgets (`budgetPricesChanged`) discard the earlier observations; a
+    /// changed budget amount, period or member list, or anything else that
+    /// can change a budget's spend without use (`budgetSpendMayHaveMoved`:
+    /// changed prices, or other records that count, spec 050 FR-010) discard
+    /// the earlier observations; a
     /// stale budget adds nothing; a key without a pace is removed; and
     /// observations older than the lookback before the snapshot time, or
     /// after it beyond `futureTolerance`, are dropped.
-    func updated(with snapshot: UsageSnapshot, budgetPricesChanged: Bool) -> ObservationLog {
+    func updated(with snapshot: UsageSnapshot, budgetSpendMayHaveMoved: Bool) -> ObservationLog {
         let now = snapshot.generatedAt
         let oldest = now.addingTimeInterval(-BurnRate.lookback)
         let latest = now.addingTimeInterval(Self.futureTolerance)
@@ -111,7 +113,7 @@ struct ObservationLog: Equatable, Sendable {
             var adds = true
             if let entry = snapshot.budgetEntry(for: key) {
                 let fingerprint = BudgetFingerprint(entry)
-                if budgetPricesChanged || budgetFingerprints[key] != fingerprint { kept = [] }
+                if budgetSpendMayHaveMoved || budgetFingerprints[key] != fingerprint { kept = [] }
                 next.budgetFingerprints[key] = fingerprint
                 // Carried-over values with a fresh snapshot time (research R3).
                 if entry.stale { adds = false }
