@@ -20,6 +20,8 @@ struct SettingsView: View {
     @State private var problem: String?
     /// The delayed apply of the last edit, nil once it ran.
     @State private var pendingApply: Task<Void, Never>?
+    /// The hosting window, to notice that it closes.
+    @State private var window: NSWindow?
     @AppStorage("settingsPane") private var pane = "general"
     @Environment(\.undoManager) private var undoManager
 
@@ -97,14 +99,22 @@ struct SettingsView: View {
         .onChange(of: model.refreshResults) { _, _ in
             if session.retriesAfterRefresh(problemShown: problem != nil, applyPending: pendingApply != nil) { applyNow() }
         }
-        // A change that is refused now is lost with the window; the retry
-        // after a refresh must not write it later. The line under the tabs is
-        // gone too, so the log tells.
-        .onDisappear {
-            if let error = applyNow() { model.logDroppedSettingsChange(error) }
-            session.discardEdits()
-            problem = nil
+        // macOS only hides the Settings window: the view lives on and gets
+        // no onDisappear, so the window itself is watched.
+        .background(WindowAccessor(window: $window))
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
+            if let window, (note.object as? NSWindow) === window { windowCloses() }
         }
+    }
+
+    /// A pending change is applied now. One that is refused is lost with the
+    /// window; the retry after a refresh must not write it later. The line
+    /// under the tabs is gone too, so the log tells (spec 050, edge case
+    /// "The file is broken when the Settings window closes").
+    private func windowCloses() {
+        if let error = applyNow() { model.logDroppedSettingsChange(error) }
+        session.discardEdits()
+        problem = nil
     }
 
     /// Applies after a short pause so typing does not write on every key.
