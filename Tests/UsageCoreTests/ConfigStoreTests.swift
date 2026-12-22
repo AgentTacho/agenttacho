@@ -659,6 +659,15 @@ func makeTempDirectory(_ name: String) throws -> URL {
         currentExampleJSON.replacingOccurrences(of: "\"refreshIntervalSeconds\": 300", with: "\"refreshIntervalSeconds\": \(seconds)")
     }
 
+    /// FR-007: the login item waits for the first refresh with a valid file
+    /// and is reconciled once.
+    @Test func theLoginItemIsReconciledOnceAndNeverOnThePlaceholder() {
+        var loginItem = LoginItemReconciliation()
+        let results = [(true, false), (false, true), (true, true), (false, true), (false, false), (false, false), (false, true)]
+            .map { loginItem.isDue(isPreliminary: $0.0, isPlaceholder: $0.1) }
+        #expect(results == [false, false, false, false, true, false, false])
+    }
+
     // MARK: applySettings (spec 050 FR-001 to FR-006)
 
     /// A store that has read `config` from a file in a new folder.

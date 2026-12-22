@@ -48,6 +48,24 @@ public struct SettingsResult: Equatable, Sendable {
     }
 }
 
+/// When the login item is brought in line with the configuration: once per
+/// launch, at the first refresh that runs on the user's configuration. On
+/// the placeholder it stays as it is, since that one only stands in for a
+/// broken file (spec 050 FR-007).
+public struct LoginItemReconciliation: Sendable {
+    private var isDone = false
+
+    public init() {}
+
+    /// True exactly once, for the first refresh result (not the early one
+    /// from saved values) with a valid file.
+    public mutating func isDue(isPreliminary: Bool, isPlaceholder: Bool) -> Bool {
+        guard !isDone, !isPreliminary, !isPlaceholder else { return false }
+        isDone = true
+        return true
+    }
+}
+
 /// Loads and saves the configuration file, keeping the last valid
 /// configuration when the file on disk is broken (FR-033).
 public final class ConfigStore: @unchecked Sendable {
