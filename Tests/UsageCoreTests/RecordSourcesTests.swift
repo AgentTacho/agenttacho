@@ -79,7 +79,11 @@ import Testing
             }),
             ("a token-based account's marker", { $0.accounts[1].customMarker = "gw-" }),
             ("an empty marker", { $0.accounts[0].customMarker = "" }),
-            ("a condition Directory only keeps", { _ in }),
+            ("an additional directory that is the account's own", {
+                $0.accounts[0].kind.additionalSessionDirectories = ["~/.a/"]
+                $0.accounts[3].kind.additionalSessionDirectories = ["~/.codex"]
+            }),
+            ("the OpenCode directory that is always read", { $0.openCodeDirectories.append("~/.local/share/opencode/") }),
         ]
         for (name, change) in changes {
             #expect(sources(change) == sources(), "\(name)")

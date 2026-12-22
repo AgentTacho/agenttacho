@@ -343,6 +343,27 @@ import Testing
         #expect(change("~/.claude-fourth", at: 3000, results: ["ok", "offline"]).isEmpty)
     }
 
+    /// A save during the first refresh fences its result, whatever it
+    /// changed. Only a changed directory is named as the reason; the
+    /// baseline line follows with the next result.
+    @Test func aSaveBeforeTheFirstResultNamesOnlyADirectoryChange() {
+        let before = Self.config([Self.claude()]), moved = Self.config([Self.claude(directory: "~/.claude-other")])
+        let baseline = "credential not sent (already failing at the first result): claude rejected"
+        let ignored = "credential not sent (result from before the directory change): claude rejected"
+        for (saves, lines) in [([before], [baseline]), ([moved], [ignored, baseline]), ([before, moved, moved], [ignored, baseline])] {
+            var tracker = CredentialAlertTracker(paths: Self.paths)
+            var previous = before
+            for saved in saves {
+                #expect(tracker.configurationChanged(saved, previous: previous, now: Self.t0.addingTimeInterval(10)).isEmpty)
+                previous = saved
+            }
+            for offset in [0.0, 5, 300, 600] {
+                #expect(tracker.observe(snapshot: Self.snapshot(at: offset, claude: ["claude": Self.entry("rejected")]), configuration: previous).isEmpty)
+            }
+            #expect(tracker.takeNotes() == lines)
+        }
+    }
+
     /// An hour of working refreshes and a delivered problem leave no note,
     /// and no line holds the directory or an account's name.
     @Test func aWorkingSignInLeavesNoNote() {

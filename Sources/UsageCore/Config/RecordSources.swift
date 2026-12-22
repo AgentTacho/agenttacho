@@ -28,12 +28,16 @@ struct RecordSources: Equatable, Sendable {
     let accounts: [String: Source]
 
     init(_ configuration: Configuration, paths: Paths = Paths()) {
-        openCodeDirectories = Self.effective(configuration.openCodeDirectories, paths: paths)
+        // The default directory is always read, listed or not.
+        openCodeDirectories = Self.effective([Paths.defaultOpenCodeDirectory] + configuration.openCodeDirectories, paths: paths)
         accounts = Dictionary(configuration.accounts.map { account in
             let settings = account.kind.tokenBased
+            let directory = account.agentDirectory(for: account.harness).map(paths.expand)
             return (account.id, Source(type: account.kind.typeName, harness: account.harness,
-                                       directory: account.agentDirectory(for: account.harness).map(paths.expand),
-                                       additionalDirectories: Self.effective(account.kind.additionalSessionDirectories, paths: paths),
+                                       directory: directory,
+                                       // The account's own directory claims its records already.
+                                       additionalDirectories: Self.effective(account.kind.additionalSessionDirectories, paths: paths)
+                                           .subtracting(directory.map { [$0] } ?? []),
                                        sessionKind: settings?.sessionKind, condition: settings?.effectiveCondition,
                                        customMarker: settings == nil ? account.customMarker.flatMap { $0.isEmpty ? nil : $0 } : nil))
         }, uniquingKeysWith: { first, _ in first })
