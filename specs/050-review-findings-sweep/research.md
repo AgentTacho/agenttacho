@@ -10,7 +10,7 @@ All unknowns were answered from the code at `1b6c304c`; there is no new technolo
 
 **Alternatives considered**: merging the JSON objects (would keep unknown keys, but conflicts and validation need the typed model, and spec 001's contract says only known keys are written); refusing to save when the file changed (loses the user's time and gives them a conflict to solve by hand).
 
-**Equality is stored equality.** Some values live only in memory, for example a token-based account's condition kept while "Directory only" is chosen. After a hand edit the decoded file lacks them, which would look like a change. All comparisons (settings, entries, reload detection) therefore use the stored form (encoded and decoded again). When the stored forms of file and window are equal, the window's in-memory value is kept.
+**Equality is stored equality.** Some values live only in memory, for example a token-based account's condition kept while "Directory only" is chosen. After a hand edit the decoded file lacks them, which would look like a change. All comparisons (settings, entries, reload detection) therefore use the stored form: the encoded value with sorted keys, per setting and per entry. It is not decoded again, because decoding drops input that the checks for saving must refuse (a refused directory entry, a blank condition). When the stored forms of file and window are equal, the window's in-memory value is kept.
 
 **Prices** are keyed by `PriceTable.canonicalModel`, as Settings matches them, also for the check for repeated models.
 
