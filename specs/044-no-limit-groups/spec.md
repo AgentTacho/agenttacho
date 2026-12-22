@@ -158,7 +158,7 @@ Documentation and website:
 
 Diagnostics:
 
-- **FR-025**: Each refresh MUST log one line for a group without an amount: `[refresh] no limit group <name> (<period>, <window>): <tokens> tokens, <spend> USD spent`, followed by `, unpriced: <models>` when the window has unpriced records, worded like the line of an account without an amount.
+- **FR-025**: Each refresh MUST log one line for a group without an amount: `[refresh] no limit group <name> (<period>, <window>): <tokens> tokens, <spend> USD spent`, followed by `, unpriced: <models>` when the window has unpriced records, worded like the line of an account without an amount. (Amended by [spec 050](../050-review-findings-sweep/spec.md) FR-016: the line is also written when there are no values, and then reads `no limit group <name> (<period>): no data`; the same holds for a group with an amount.)
 
 ### Key Entities
 

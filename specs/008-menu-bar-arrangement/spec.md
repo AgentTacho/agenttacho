@@ -111,7 +111,7 @@ A user wants to decide in one place which entries appear in the bar. Each row of
 - **FR-005**: A newly created entry MUST be placed at the end of the arrangement. A newly joined member MUST be placed last in its group.
 - **FR-006**: An account that leaves a group and gets its own budget MUST be placed directly after its former group; when that group is deleted as a result, the account MUST take the group's position.
 - **FR-007**: An account that moves from its own budget into a group, or from one group into another, MUST be placed last in the new group and removed from its previous place. All other entries and members MUST keep their relative order.
-- **FR-008**: Removing an account or group MUST remove it from the arrangement without changing the relative order of the rest.
+- **FR-008**: Removing an account or group MUST remove it from the arrangement without changing the relative order of the rest. (Amended by [spec 050](../050-review-findings-sweep/spec.md) FR-002: when Settings applies a change, FR-005 to FR-008 start from the order in the file, unless the user reordered entries in the window.)
 
 **Menu Bar settings tab**
 

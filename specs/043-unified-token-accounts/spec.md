@@ -127,7 +127,7 @@ The user starts an account without an amount and later decides on a monthly cap.
 - **A `show` key on a subscription or Codex account.** It does not apply there: the load gives a note, and the next save drops it.
 - **Kept thresholds of an account without an amount.** They are validated like a budget's (a threshold of 0 or less makes the file invalid), since they apply once an amount is entered (FR-003).
 - **A hand-written `budget` without `budgetUSD` and without `thresholds`.** It loads with no thresholds, as a budget object without `thresholds` does today; only new accounts from Settings and the spec 041 form get 80% and 100% (FR-004, FR-017).
-- **Refresh log.** The diagnostic log line of an account without an amount names its tokens, its spend and its unpriced models, so a headline that changes between Tokens and Money can be explained from the log.
+- **Refresh log.** The diagnostic log line of an account without an amount names its tokens, its spend and its unpriced models, so a headline that changes between Tokens and Money can be explained from the log. (Amended by [spec 050](../050-review-findings-sweep/spec.md) FR-016: the line is also written when there are no values, and then says "no data"; the same holds for an account with an amount.)
 
 ## Requirements *(mandatory)*
 
