@@ -646,6 +646,7 @@ final class AppModel {
         // They follow the refreshes that run; adaptive refresh adds none
         // for them (spec 016 FR-015).
         let crossings = thresholdTracker.observe(snapshot: snapshot, configuration: config)
+        logNotificationNotes(thresholdTracker.takeNotes())
         if !crossings.isEmpty {
             for crossing in crossings {
                 log.append(source: "notifications", message: "crossing: \(crossing.entityName) \(crossing.windowKind.displayName) \(crossing.threshold)% (now \(crossing.percent)%)")
@@ -671,6 +672,14 @@ final class AppModel {
             notifications.handle(expiryEvents)
         }
         #endif
+    }
+
+    /// The trackers' lines for decisions that led to no notification (spec
+    /// 050 FR-019, FR-020).
+    private func logNotificationNotes(_ notes: [String]) {
+        for note in notes {
+            log.append(source: "notifications", message: note)
+        }
     }
 
     /// Restarts the refresh timer (FR-024). With adaptive refresh off it is
