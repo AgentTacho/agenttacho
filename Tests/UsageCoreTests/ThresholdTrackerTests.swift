@@ -1109,6 +1109,29 @@ extension OwnBudgetThresholdTests {
         #expect(Self.thresholds(&tracker, Self.snapshot(.claudeFiveHour, 85, .new)) == [80])
     }
 
+    /// Spec 050 FR-012: a Claude end that is earlier by up to the tolerance
+    /// is the same window, so a threshold crossed on that refresh notifies
+    /// and nothing is noted.
+    @Test(arguments: [-60, -ThresholdTracker.claudeResetTolerance])
+    func claudeEndEarlierWithinTheToleranceIsTheSameWindow(shift: TimeInterval) {
+        func at(_ percent: Int, _ shift: TimeInterval) -> UsageSnapshot {
+            var s = Self.snapshot(.claudeFiveHour, percent)
+            s.subscriptions["acc-max"] = SubscriptionEntry(status: SubscriptionStatus(
+                windows: [.fiveHour(Double(percent), resetsAt: Self.fiveHourReset.addingTimeInterval(shift))], fetchedAt: Self.now), state: .ok)
+            return s
+        }
+        var tracker = ThresholdTracker()
+        _ = Self.thresholds(&tracker, at(75, 0))
+        #expect(Self.thresholds(&tracker, at(85, shift)) == [80])
+        #expect(tracker.takeNotes().isEmpty)
+
+        // One second more is another window.
+        var beyond = ThresholdTracker()
+        _ = Self.thresholds(&beyond, at(75, 0))
+        #expect(Self.thresholds(&beyond, at(85, -ThresholdTracker.claudeResetTolerance - 1)).isEmpty)
+        #expect(beyond.takeNotes().count == 1)
+    }
+
     /// A Codex window that appears while the app runs (spec 007 FR-015) has
     /// no state yet and records a baseline.
     @Test func codexWindowAppearingWhileRunningIsABaseline() {
