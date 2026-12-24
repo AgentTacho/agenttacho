@@ -18,6 +18,12 @@ What is missing is that a harvested session counts for the right project. A sess
 
 ## Clarifications
 
+### Session 2026-12-24
+
+- Q: Which local projects may a foreign working directory be matched to, repositories only or also plain folders that a session ran in outside any repository? → A: Repositories only. A plain-folder project (a session started in `~`, `/tmp` or a folder without git) is never a match target, which keeps common folder names from pulling remote sessions into unrelated rows.
+- Q: Should every foreign working directory still write its own "project fallback ... directory not found" line to the diagnostic log, as a missing local directory does today? → A: No. Foreign working directories write no per-directory fallback note; each refresh that saw foreign working directories writes one summary line with the number of foreign directories, how many matched a local project, and how many kept their own project.
+- Q: Is a working directory inside the user's home folder path ever foreign, for example on a remote Mac with the same user name? → A: No. Inside the home folder the existing rules apply unchanged (a missing folder there is a deleted local folder). Same-path remote homes are a documented limitation.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Harvested sandbox sessions join the local project (Priority: P1)
@@ -72,9 +78,11 @@ Every record read from a folder matched by a wildcard entry carries an origin la
 
 - A working directory that does not exist on this Mac but lies inside the user's home folder (a deleted local worktree under `<repo>/.claude/worktrees`) keeps today's behavior: it still belongs to the repository around it, and it is never treated as foreign.
 - A harvested session with no working directory counts as "Unknown", as today.
+- A remote machine whose home folder has the same path as this Mac's (`/Users/<same name>/...`): its missing working directories count as deleted local folders, not as foreign (documented limitation).
+- A local session started in a plain folder named like a foreign repository folder (for example `~/scratch/agenttacho` without git): it is not a match target, so the foreign sessions match only the repository.
 - A local project that first appears after foreign sessions were indexed (the user starts working on it locally): the foreign sessions join it at the next refresh after it appears.
 - A local project that disappears from the index (its last local session ages out of the read window): foreign sessions that matched it go back to their own project at the next refresh; numbers never count twice in between.
-- A foreign working directory whose deepest matching folder name is a common name (`src`) that happens to equal a local project's name: the deepest name that names exactly one local project wins, so `/sandbox/agenttacho/src` goes to a local project named `src` if one exists. This is accepted and documented; an explicit mapping is out of scope.
+- A foreign working directory whose deepest matching folder name is a common name (`src`) that happens to equal a local project's name: the deepest name that names exactly one local project wins, so `/sandbox/agenttacho/src` goes to a local repository named `src` if one exists. This is accepted and documented; an explicit mapping is out of scope.
 - More than 100 folders matched by one entry: spec 035's cap and log line apply unchanged.
 - A harvested Codex home or OpenCode data directory: the same project rule applies to its sessions' working directories; the folders are read exactly as spec 035 reads them.
 - Sandbox names reused after a recreate: session files keep their unique ids, the harvest adds new files next to old ones, and each record counts once.
@@ -92,8 +100,8 @@ Every record read from a folder matched by a wildcard entry carries an origin la
 **Projects across machines**
 
 - **FR-004**: A session's working directory is **foreign** when it does not exist on this Mac, no repository is found for it by today's rules, and it lies outside the user's home folder (for example `/sandbox/agenttacho/src`, `/home/dev/agenttacho`, or another user's home on a Mac). Every other working directory MUST resolve to its project exactly as today.
-- **FR-005**: A foreign working directory MUST count for a **local project** when one of its folder names equals the name of exactly one local project. A local project is a project that the current index resolved to an existing repository or folder on this Mac, from any session of any harness and account. The folder names are compared from the deepest to the shallowest, the first one that names exactly one local project decides, and the comparison is exact (case-sensitive), as project names are shown.
-- **FR-006**: A foreign working directory MUST keep today's project (the directory itself, named after its last folder) when none of its folder names names exactly one local project. When the deciding candidate names two or more local projects, the session MUST keep its own project and the diagnostic log MUST note the ambiguous name and the number of matching local projects, once after launch and again only when that number changes.
+- **FR-005**: A foreign working directory MUST count for a **local project** when one of its folder names equals the name of exactly one local project. A local project is a project that the current index resolved to an existing repository on this Mac (a git root found by today's rules), from any session of any harness and account; a project that is a plain folder without a repository is never a match target. The folder names are compared from the deepest to the shallowest, the first one that names exactly one local project decides, and the comparison is exact (case-sensitive), as project names are shown.
+- **FR-006**: A foreign working directory MUST NOT write the per-directory "project fallback ... directory not found" note that a missing local directory writes; instead each refresh that saw foreign working directories MUST write one diagnostic summary line naming the number of foreign directories, how many matched a local project and how many kept their own project. A foreign working directory MUST keep today's project (the directory itself, named after its last folder) when none of its folder names names exactly one local project. When the deciding candidate names two or more local projects, the session MUST keep its own project and the diagnostic log MUST note the ambiguous name and the number of matching local projects, once after launch and again only when that number changes.
 - **FR-007**: The match MUST follow the set of local projects: when that set changes between refreshes, foreign working directories MUST be matched again, so their sessions move to or from a local project at the next refresh. A record MUST count for exactly one project at any time, and totals per account and per day MUST NOT change because a record moved between projects.
 - **FR-008**: The rule MUST apply to all three harnesses (Claude Code, Codex, OpenCode) and to every account, group and Unassigned breakdown, since they all show the same per-project grouping.
 
@@ -111,7 +119,7 @@ Every record read from a folder matched by a wildcard entry carries an origin la
 ### Key Entities
 
 - **Foreign working directory**: a session's recorded working directory that names a place on another machine (FR-004).
-- **Local project**: a project the current index resolved to an existing repository or folder on this Mac; its name is the last folder of its root path.
+- **Local project**: a project the current index resolved to an existing repository on this Mac; its name is the last folder of its root path. Plain-folder projects are not local projects in this sense.
 - **Project match**: the decision that a foreign working directory counts for a local project, made from folder names only and renewed when the set of local projects changes.
 - **Origin label**: the machine and sandbox part of a harvested folder's path, derived from the wildcard entry that matched it; stored with each record, shown only in the diagnostic log.
 
