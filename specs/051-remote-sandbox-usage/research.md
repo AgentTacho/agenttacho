@@ -8,7 +8,7 @@
 
 ## R2: Where foreign working directories are detected
 
-- **Decision**: in `ProjectResolver.resolve`, after the nearest-existing-ancestor walk. A working directory is foreign when it is missing, no `.git` is found up to `/`, and its standardized path is not the home folder or below it (whole components). The resolver returns `Project(rootPath: cwd, kind: .foreign)` and writes no fallback note. The home folder is injected (default `NSHomeDirectory()`), so tests use a temporary home.
+- **Decision**: in `ProjectResolver.resolve`, after the nearest-existing-ancestor walk. A working directory is foreign when it is missing, no `.git` is found up to `/`, and its standardized path is not the home folder or below it (whole components). The resolver returns `Project(rootPath: cwd, kind: .foreign)` and writes no fallback note. The home folder is injected (sources pass `paths.home.path`; default `NSHomeDirectory()`), so tests use a temporary home. When the nearest existing ancestor cannot be searched, the directory is not foreign and keeps today's warning.
 - **Rationale**: the resolver already does the existence walk and caches per `cwd`; detection costs no extra lookup (SC-004).
 - **Alternatives**: deciding foreignness from the folder the session was read from (harvested or not) was rejected: a literal additional directory can be local, and a harvested folder could hold local paths.
 
@@ -31,7 +31,7 @@
 
 ## R6: Origin label
 
-- **Decision**: `OriginLabel.label(entry:path:paths:)` splits the normalized entry and the matched path into components (same normalization as `WildcardExpander`) and joins, in order, the path components at the positions where the entry has `*`. Each source maps a directory with `Origin.wildcard(entry:)` to its label and stamps `UsageRecord.originLabel` on the records it read there; main and literal directories give nil. The first route that named a directory wins, as `SessionDirectory.origin` already records (configuration order).
+- **Decision**: `OriginLabel.label(entry:path:paths:)` splits the normalized entry and the matched path into components (same normalization as `WildcardExpander`) and joins, in order, the path components at the positions where the entry has `*`. Each source maps a directory with `Origin.wildcard(entry:)` to its label (OpenCode's `Location` gains the entry; it also gets a per-entry wildcard line, which it lacks today) and stamps `UsageRecord.originLabel` on the records it read there; main and literal directories give nil. The first route that named a directory wins, as `SessionDirectory.origin` already records (configuration order).
 - **Rationale**: no new configuration, and the label is stable across refreshes.
 - **Naming**: `UsageRecord.origin` already exists (`RecordOrigin`: session file or classifier row), so the new field is `originLabel`.
 
