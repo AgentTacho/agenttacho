@@ -83,9 +83,9 @@ Swift package: `Sources/UsageCore/...`, `Tests/UsageCoreTests/...`. Build and te
 ### Implementation for User Story 3
 
 - [X] T014 [US3] Add `OriginLabel` in `Sources/UsageCore/Logs/OriginLabel.swift` using the same normalization as `WildcardExpander` (research R6); make T012 pass
-- [ ] T016 [US3] Stamp `originLabel` on Claude Code records per session directory in `Sources/UsageCore/Logs/LogIndex.swift` and `Sources/UsageCore/Logs/SessionLogSource.swift`, and add the origins suffix to the wildcard line in `SessionLogSource.swift`, moving that line after the index merge so it knows which labels had records; classifier records read for a session from a wildcard-matched folder take that session's label (spec FR-009, FR-010)
-- [ ] T017 [US3] Stamp `originLabel` per home and add the origins suffix to the wildcard line in `Sources/UsageCore/Logs/CodexSessionSource.swift` (spec FR-009, FR-010)
-- [ ] T018 [US3] In `Sources/UsageCore/Logs/OpenCodeSource.swift`, extend `Location` with the matching wildcard entry (or its label) instead of only `isWildcardMatch`, stamp `originLabel` per location, and add a new per-entry line `wildcard "<entry>": N folder(s) matched, origins: ...` (OpenCode has none today) (spec FR-009, FR-010); make T013 pass
+- [X] T016 [US3] Stamp `originLabel` on Claude Code records per session directory in `Sources/UsageCore/Logs/LogIndex.swift` and `Sources/UsageCore/Logs/SessionLogSource.swift`, and add the origins suffix to the wildcard line in `SessionLogSource.swift`, moving that line after the index merge so it knows which labels had records; classifier records read for a session from a wildcard-matched folder take that session's label (spec FR-009, FR-010)
+- [X] T017 [US3] Stamp `originLabel` per home and add the origins suffix to the wildcard line in `Sources/UsageCore/Logs/CodexSessionSource.swift` (spec FR-009, FR-010)
+- [X] T018 [US3] In `Sources/UsageCore/Logs/OpenCodeSource.swift`, extend `Location` with the matching wildcard entry (or its label) instead of only `isWildcardMatch`, stamp `originLabel` per location, and add a new per-entry line `wildcard "<entry>": N folder(s) matched, origins: ...` (OpenCode has none today) (spec FR-009, FR-010); make T013 pass
 
 **Checkpoint**: all stories pass.
 

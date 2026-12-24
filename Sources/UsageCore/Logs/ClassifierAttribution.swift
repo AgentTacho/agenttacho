@@ -54,6 +54,8 @@ struct SessionSpan {
     /// Account ids of the span's records; nil is Unassigned.
     var accounts: Set<String?>
     var project: Project?
+    /// The origin label of the session's folder (spec 051 FR-009).
+    var originLabel: String?
     /// The counters of the span's session records, for the
     /// double-recording check: one lookup per row instead of a scan.
     var counters: Set<TokenCounters>
@@ -99,6 +101,9 @@ public enum ClassifierAttribution {
                 let accountId = account(of: covering)
                 if accountId == nil { result.unassigned += 1 } else { result.assigned += 1 }
                 let project = covering.lazy.compactMap(\.project).first ?? directoryProject
+                // A row takes the origin label of the session that covers
+                // it; without one it has no session folder (spec 051 FR-009).
+                let originLabel = covering.lazy.compactMap(\.originLabel).first
                 // A session record with the row's four counters hints that a
                 // future Claude Code records the same call twice; counting is
                 // unchanged (FR-013, Assumptions).
@@ -124,7 +129,8 @@ public enum ClassifierAttribution {
                     inputTokens: row.inputTokens, outputTokens: row.outputTokens,
                     cacheWrite5mTokens: row.cacheWrite5mTokens, cacheWrite1hTokens: 0, cacheReadTokens: row.cacheReadTokens,
                     costUSD: cost,
-                    project: project, harness: .claudeCode, cwd: entry.directory, origin: .classifier))
+                    project: project, harness: .claudeCode, cwd: entry.directory, origin: .classifier,
+                    originLabel: originLabel))
             }
         }
         return result
@@ -162,12 +168,14 @@ public enum ClassifierAttribution {
                 spans[i].end = max(spans[i].end, record.timestamp.addingTimeInterval(gracePeriod))
                 spans[i].accounts.insert(record.accountId)
                 if spans[i].project == nil { spans[i].project = record.project }
+                if spans[i].originLabel == nil { spans[i].originLabel = record.originLabel }
                 spans[i].counters.insert(TokenCounters(record))
             } else {
                 indexByKey[key] = spans.count
                 spans.append(SessionSpan(directory: directory, sessionKey: sessionKey, start: record.timestamp,
                                          end: record.timestamp.addingTimeInterval(gracePeriod), accounts: [record.accountId],
-                                         project: record.project, counters: [TokenCounters(record)]))
+                                         project: record.project, originLabel: record.originLabel,
+                                         counters: [TokenCounters(record)]))
             }
         }
         return Dictionary(grouping: spans, by: \.directory)

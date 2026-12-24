@@ -129,6 +129,29 @@ public final class LogIndex {
         entries.keys.sorted().flatMap { entries[$0]!.records }
     }
 
+    /// `records`, each stamped with the origin label of the directory its
+    /// file was read from, keyed by canonical directory; files of other
+    /// directories keep no label (spec 051 FR-009). The stored records stay
+    /// unlabeled, so a label follows the current configuration.
+    public func records(originLabels: [String: String]) -> [UsageRecord] {
+        guard !originLabels.isEmpty else { return records }
+        return entries.keys.sorted().flatMap { key -> [UsageRecord] in
+            let entry = entries[key]!
+            guard let label = originLabels[entry.configDirectory] else { return entry.records }
+            return entry.records.map { record in
+                var labeled = record
+                labeled.originLabel = label
+                return labeled
+            }
+        }
+    }
+
+    /// The canonical directories whose files hold records in the window,
+    /// for the wildcard log lines (spec 051 FR-010).
+    public var directoriesWithRecords: Set<String> {
+        Set(entries.values.lazy.filter { !$0.records.isEmpty }.map(\.configDirectory))
+    }
+
     public func reset() {
         entries = [:]
         claimKeys = [:]
