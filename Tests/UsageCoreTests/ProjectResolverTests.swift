@@ -112,7 +112,9 @@ import Testing
         let broken = root.appendingPathComponent("broken")
         try write("not a pointer\n", to: broken.appendingPathComponent(".git"))
 
-        let resolver = ProjectResolver()
+        // Inside the home folder a missing directory is a deleted local
+        // folder with a note, not a foreign one (spec 051 FR-004).
+        let resolver = ProjectResolver(home: root.path)
         #expect(resolver.project(forCwd: gone) == Project(rootPath: (gone as NSString).standardizingPath))
         #expect(resolver.project(forCwd: broken.path) == Project(rootPath: clean(broken)))
         let notes = resolver.drainNotes()
@@ -156,7 +158,7 @@ import Testing
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: secret.path) }
 
         let gone = secret.appendingPathComponent("project").path
-        let resolver = ProjectResolver()
+        let resolver = ProjectResolver(home: root.path)
         #expect(resolver.project(forCwd: gone) == Project(rootPath: (gone as NSString).standardizingPath))
         let notes = resolver.drainNotes()
         #expect(notes.count == 1)

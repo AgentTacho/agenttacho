@@ -63,7 +63,7 @@ public actor SessionLogSource: WindowSensitiveSource {
     /// holds the classifier rows, injectable for tests of its limits.
     public init(paths: Paths = Paths(), log: DiagnosticLog? = nil, builtInPrices: PriceTable? = nil,
                 importedPrices: ImportedPriceStore? = nil,
-                scanner: LogDirectoryScanner = LogDirectoryScanner(), index: LogIndex = LogIndex(),
+                scanner: LogDirectoryScanner = LogDirectoryScanner(), index: LogIndex? = nil,
                 fileSystem: any DirectoryFileSystem = LocalDirectoryFileSystem(),
                 workers: ScanWorkers = .default, scanTargets: [ScanTarget]? = nil,
                 probe: DecisionLogProbe = DecisionLogProbe(),
@@ -73,7 +73,10 @@ public actor SessionLogSource: WindowSensitiveSource {
         self.scanner = scanner
         self.builtInPrices = try builtInPrices ?? PriceTable.builtIn()
         self.importedPrices = importedPrices
-        self.index = index
+        // The default index resolves projects against this home folder,
+        // so missing directories outside it count as foreign (spec 051
+        // FR-004).
+        self.index = index ?? LogIndex(projectResolver: ProjectResolver(home: paths.home.path))
         self.fileSystem = fileSystem
         self.workers = workers
         self.scanTargets = scanTargets

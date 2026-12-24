@@ -66,13 +66,20 @@ public struct ProjectFallbackNote: Equatable, Sendable {
 /// its sequential merge phase.
 public final class ProjectResolver {
     private let fileManager: FileManager
+    /// The user's home folder, standardized; a missing working directory
+    /// inside it is a deleted local folder, never foreign (spec 051 FR-004).
+    private let home: String
     private var cache: [String: Project] = [:]
     private var notes: [ProjectFallbackNote] = []
     /// File system walks performed so far (cache misses).
     public private(set) var lookups = 0
 
-    public init(fileManager: FileManager = .default) {
+    /// `home` is the folder whose missing subfolders count as deleted local
+    /// folders; the sources pass `paths.home.path` (spec 051 FR-004,
+    /// research R2).
+    public init(fileManager: FileManager = .default, home: String = NSHomeDirectory()) {
         self.fileManager = fileManager
+        self.home = Self.comparable((home as NSString).standardizingPath)
     }
 
     /// nil for a missing or empty `cwd` (shown as "Unknown").
@@ -115,6 +122,15 @@ public final class ProjectResolver {
             let parent = (dir as NSString).deletingLastPathComponent
             if parent == dir || parent.isEmpty {
                 if missing {
+                    let undeterminable = !fileManager.isExecutableFile(atPath: nearestExisting)
+                    // A working directory from another machine: missing
+                    // here, no repository around it, outside the home
+                    // folder, and the walk could see that it is absent. It
+                    // writes no note; the foreign project matcher summarizes
+                    // these directories (spec 051 FR-004, FR-006).
+                    if !undeterminable && !isInsideHome(cwd) {
+                        return Project(rootPath: cwd, kind: .foreign)
+                    }
                     // `fileExists` is false for an absent directory and for
                     // one that a search-permission failure hides alike: when
                     // the nearest existing ancestor denies search, the walk
@@ -125,7 +141,6 @@ public final class ProjectResolver {
                     // privacy denial (TCC) stays invisible: the APIs cannot
                     // tell it from absence, so such a case keeps the routine
                     // info (design 2026-12-18).
-                    let undeterminable = !fileManager.isExecutableFile(atPath: nearestExisting)
                     notes.append(ProjectFallbackNote(
                         text: undeterminable
                             ? "project fallback for \(cwd): directory not found or no search permission on \(nearestExisting)"
@@ -136,6 +151,26 @@ public final class ProjectResolver {
             }
             dir = parent
         }
+    }
+
+    /// True when `cwd` is the home folder or lies below it, compared by
+    /// whole folder names, so `/Users/ux` is not inside `/Users/u` (spec
+    /// 051 FR-004).
+    private func isInsideHome(_ cwd: String) -> Bool {
+        let path = Self.comparable(cwd)
+        if home == "/" { return true }
+        return path == home || path.hasPrefix(home + "/")
+    }
+
+    /// `standardizingPath` drops a leading `/private` only for paths that
+    /// exist, so a missing folder below `/private/var` and its existing
+    /// home `/var/...` would compare apart; both are reduced to the short
+    /// spelling first.
+    private static func comparable(_ path: String) -> String {
+        for prefix in ["/private/var/", "/private/tmp/", "/private/etc/"] where path.hasPrefix(prefix) {
+            return String(path.dropFirst("/private".count))
+        }
+        return path
     }
 
     /// A `.git` file points at the real git directory. A worktree's points at

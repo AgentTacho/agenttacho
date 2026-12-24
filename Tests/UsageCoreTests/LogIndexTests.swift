@@ -545,11 +545,14 @@ extension FileHandle {
         #expect(index.records.allSatisfy { $0.project == expected })
     }
 
+    /// The missing directories lie inside the injected home, so they are
+    /// deleted local folders with a fallback note, not foreign ones (spec
+    /// 051 FR-004).
     @Test func sourceLogsProjectFallbacksAsOneSummaryLine() async throws {
         let root = try makeTempDirectory("source-project-notes")
         defer { try? FileManager.default.removeItem(at: root) }
         let file = root.appendingPathComponent(".claude/projects/p/s.jsonl")
-        let lines = (1...7).map { record(id: "n\($0)", at: "2026-10-12T10:0\($0):00Z", cwd: "/nonexistent/scratch-\($0)") }
+        let lines = (1...7).map { record(id: "n\($0)", at: "2026-10-12T10:0\($0):00Z", cwd: root.path + "/nonexistent/scratch-\($0)") }
         try writeRecords(lines, to: file)
         try FileManager.default.setAttributes([.modificationDate: isoDate("2026-10-12T12:00:00Z")], ofItemAtPath: file.path)
         let logURL = root.appendingPathComponent("usage.log")
@@ -581,7 +584,7 @@ extension FileHandle {
         let file = root.appendingPathComponent(".claude/projects/p/s.jsonl")
         let lines = [
             record(id: "b1", at: "2026-10-12T10:01:00Z", cwd: broken.path),
-            record(id: "n1", at: "2026-10-12T10:02:00Z", cwd: "/nonexistent/scratch"),
+            record(id: "n1", at: "2026-10-12T10:02:00Z", cwd: root.path + "/nonexistent/scratch"),
         ]
         try writeRecords(lines, to: file)
         try FileManager.default.setAttributes([.modificationDate: isoDate("2026-10-12T12:00:00Z")], ofItemAtPath: file.path)
@@ -611,7 +614,7 @@ extension FileHandle {
         try FileManager.default.createDirectory(at: broken, withIntermediateDirectories: true)
         try Data("not a pointer\n".utf8).write(to: broken.appendingPathComponent(".git"))
         let file = root.appendingPathComponent(".claude/projects/p/s.jsonl")
-        var lines = (1...6).map { record(id: "n\($0)", at: "2026-10-12T10:0\($0):00Z", cwd: "/nonexistent/scratch-\($0)") }
+        var lines = (1...6).map { record(id: "n\($0)", at: "2026-10-12T10:0\($0):00Z", cwd: root.path + "/nonexistent/scratch-\($0)") }
         lines.append(record(id: "b1", at: "2026-10-12T10:07:00Z", cwd: broken.path))
         try writeRecords(lines, to: file)
         try FileManager.default.setAttributes([.modificationDate: isoDate("2026-10-12T12:00:00Z")], ofItemAtPath: file.path)

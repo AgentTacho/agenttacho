@@ -75,4 +75,107 @@ import Testing
         #expect(repository.hashValue == folder.hashValue)
         #expect(Set([repository, folder, foreign]).count == 1)
     }
+
+    // MARK: Foreign working directories (T004)
+
+    /// A missing path outside the injected home, with no repository and a
+    /// searchable ancestor, is foreign and writes no note (spec 051 FR-004,
+    /// FR-006).
+    @Test func sandboxPathOutsideHomeIsForeignWithoutANote() throws {
+        let home = try makeTempDirectory("foreign-home")
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        let resolver = ProjectResolver(home: home.path)
+        let project = resolver.project(forCwd: "/sandbox/agenttacho/src")
+        #expect(project?.rootPath == "/sandbox/agenttacho/src")
+        #expect(project?.name == "src")
+        #expect(project?.kind == .foreign)
+        #expect(resolver.drainNotes().isEmpty)
+    }
+
+    /// Inside the home folder a missing directory is a deleted local folder,
+    /// as today (spec 051 FR-004, clarification Q4).
+    @Test func missingFolderInsideHomeKeepsTheFolderKindAndNote() throws {
+        let home = try makeTempDirectory("foreign-inside-home")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let gone = home.appendingPathComponent("deleted/project").path
+
+        let resolver = ProjectResolver(home: home.path)
+        let project = resolver.project(forCwd: gone)
+        #expect(project?.rootPath == (gone as NSString).standardizingPath)
+        #expect(project?.kind == .folder)
+        let notes = resolver.drainNotes()
+        #expect(notes.count == 1)
+        #expect(notes.first?.text.hasPrefix("project fallback for \((gone as NSString).standardizingPath): directory not found") == true)
+        #expect(notes.first?.level == .info)
+    }
+
+    /// `<home>x` shares a string prefix with `<home>` but is outside it:
+    /// the comparison is by whole folder names (spec 051 FR-004).
+    @Test func homePrefixWithoutSeparatorIsOutsideHome() throws {
+        let root = try makeTempDirectory("foreign-prefix")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = root.appendingPathComponent("u")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        let gone = root.appendingPathComponent("ux/code/agenttacho").path
+
+        let resolver = ProjectResolver(home: home.path)
+        #expect(resolver.project(forCwd: gone)?.kind == .foreign)
+        #expect(resolver.drainNotes().isEmpty)
+        // The home folder itself and a missing folder right below it are inside.
+        #expect(resolver.project(forCwd: home.appendingPathComponent("gone").path)?.kind == .folder)
+    }
+
+    /// A deleted worktree inside home still belongs to its repository and is
+    /// never foreign (spec 051 edge cases).
+    @Test func deletedWorktreeInsideHomeStillResolvesToItsRepository() throws {
+        let home = try makeTempDirectory("foreign-worktree")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let repo = home.appendingPathComponent("code/agenttacho")
+        try makeRepo(repo)
+        let worktree = repo.appendingPathComponent(".claude/worktrees/051-remote-sandbox-usage")
+
+        let resolver = ProjectResolver(home: home.path)
+        let project = resolver.project(forCwd: worktree.path)
+        #expect(project?.rootPath == clean(repo))
+        #expect(project?.kind == .repository)
+        #expect(resolver.drainNotes().isEmpty)
+    }
+
+    /// Foreign results are cached like any other: repeated lookups do not
+    /// walk the file system again (spec 051 SC-004).
+    @Test func repeatedForeignLookupsHitTheCache() throws {
+        let home = try makeTempDirectory("foreign-cache")
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        let resolver = ProjectResolver(home: home.path)
+        for _ in 0..<5 {
+            #expect(resolver.project(forCwd: "/sandbox/agenttacho")?.kind == .foreign)
+            #expect(resolver.project(forCwd: "/home/dev/agenttacho/src")?.kind == .foreign)
+        }
+        #expect(resolver.lookups == 2)
+    }
+
+    /// When the nearest existing ancestor denies search, the walk could
+    /// determine nothing below it: the directory is not foreign and keeps
+    /// today's warning (spec 051 research R2).
+    @Test func unsearchableAncestorOutsideHomeKeepsTheWarningAndFolderKind() throws {
+        let root = try makeTempDirectory("foreign-unsearchable")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = root.appendingPathComponent("home")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        let secret = root.appendingPathComponent("secret")
+        try FileManager.default.createDirectory(at: secret, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: secret.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: secret.path) }
+        let gone = secret.appendingPathComponent("project").path
+
+        let resolver = ProjectResolver(home: home.path)
+        let project = resolver.project(forCwd: gone)
+        #expect(project?.kind == .folder)
+        let notes = resolver.drainNotes()
+        #expect(notes.count == 1)
+        #expect(notes.first?.level == .warning)
+        #expect(notes.first?.text.contains("no search permission on") == true)
+    }
 }

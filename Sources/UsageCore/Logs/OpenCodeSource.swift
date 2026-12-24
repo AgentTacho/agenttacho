@@ -110,13 +110,15 @@ public actor OpenCodeSource: WindowSensitiveSource {
     /// `importedPrices` supplies the imported layer of the price table; its
     /// current value is read on every refresh, as for `SessionLogSource`.
     public init(paths: Paths = Paths(), log: DiagnosticLog? = nil, builtInPrices: PriceTable? = nil,
-                importedPrices: ImportedPriceStore? = nil, projectResolver: ProjectResolver = ProjectResolver(),
+                importedPrices: ImportedPriceStore? = nil, projectResolver: ProjectResolver? = nil,
                 fileSystem: any DirectoryFileSystem = LocalDirectoryFileSystem()) throws {
         self.paths = paths
         self.log = log
         self.builtInPrices = try builtInPrices ?? PriceTable.builtIn()
         self.importedPrices = importedPrices
-        self.projects = projectResolver
+        // Missing directories outside this home folder count as foreign
+        // (spec 051 FR-004).
+        self.projects = projectResolver ?? ProjectResolver(home: paths.home.path)
         self.fileSystem = fileSystem
     }
 

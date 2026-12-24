@@ -108,14 +108,16 @@ public actor CodexSessionSource: WindowSensitiveSource {
     /// configuration's Codex homes for the scan; attribution and pricing
     /// still come from the configuration (spec 039 research R8).
     public init(paths: Paths = Paths(), log: DiagnosticLog? = nil, builtInPrices: PriceTable? = nil,
-                importedPrices: ImportedPriceStore? = nil, projectResolver: ProjectResolver = ProjectResolver(),
+                importedPrices: ImportedPriceStore? = nil, projectResolver: ProjectResolver? = nil,
                 fileSystem: any DirectoryFileSystem = LocalDirectoryFileSystem(), workers: ScanWorkers = .default,
                 homes: [String]? = nil) throws {
         self.paths = paths
         self.log = log
         self.builtInPrices = try builtInPrices ?? PriceTable.builtIn()
         self.importedPrices = importedPrices
-        self.projects = projectResolver
+        // Missing directories outside this home folder count as foreign
+        // (spec 051 FR-004).
+        self.projects = projectResolver ?? ProjectResolver(home: paths.home.path)
         self.fileSystem = fileSystem
         self.workers = workers
         self.homeOverride = homes

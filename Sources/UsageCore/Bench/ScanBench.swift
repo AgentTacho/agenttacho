@@ -196,7 +196,8 @@ public enum ScanBench {
             switch options.reader {
             case .claudeCode:
                 let source = try SessionLogSource(paths: paths, log: log, builtInPrices: builtIn, importedPrices: imported,
-                                                  index: LogIndex(workers: workers), workers: workers,
+                                                  index: LogIndex(projectResolver: ProjectResolver(home: paths.home.path), workers: workers),
+                                                  workers: workers,
                                                   scanTargets: directory.map { [ScanTarget(path: $0.absolute, isMain: true)] })
                 measured = try await measure(collect: {
                     guard case .records(let records) = try await source.collect(context: context) else { return [] }
