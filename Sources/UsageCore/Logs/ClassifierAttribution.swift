@@ -101,9 +101,13 @@ public enum ClassifierAttribution {
                 let accountId = account(of: covering)
                 if accountId == nil { result.unassigned += 1 } else { result.assigned += 1 }
                 let project = covering.lazy.compactMap(\.project).first ?? directoryProject
-                // A row takes the origin label of the session that covers
-                // it; without one it has no session folder (spec 051 FR-009).
-                let originLabel = covering.lazy.compactMap(\.originLabel).first
+                // A row takes the origin label only when all covering
+                // sessions carry the same one (nil included); sessions with
+                // different labels, or no covering session, leave it without
+                // a label; unlike the project there is no directory fallback
+                // (spec 051 FR-009).
+                let labels = Set(covering.map(\.originLabel))
+                let originLabel: String? = labels.count == 1 ? labels.first! : nil
                 // A session record with the row's four counters hints that a
                 // future Claude Code records the same call twice; counting is
                 // unchanged (FR-013, Assumptions).

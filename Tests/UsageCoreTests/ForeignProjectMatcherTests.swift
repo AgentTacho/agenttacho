@@ -178,6 +178,47 @@ import Testing
         #expect(perProject["/Users/u/code/agenttacho"] == 2 * (10 + 30 + 40))
     }
 
+    // MARK: Name rules (FR-005, edge cases)
+
+    /// Names compare exactly, case included (FR-005).
+    @Test func namesCompareCaseSensitively() {
+        var records = [
+            record("local", repo("/Users/u/code/agenttacho")),
+            record("f", foreign("/sandbox/AgentTacho")),
+        ]
+        var matcher = ForeignProjectMatcher()
+        _ = matcher.apply(&records)
+        #expect(rootPath(records, "f") == "/sandbox/AgentTacho")
+        #expect(records.first { $0.messageId == "f" }?.project?.kind == .foreign)
+    }
+
+    /// A local repository named like the top-level remote folder takes every
+    /// remote session without a deeper match (edge case "sandbox").
+    @Test func aRepositoryNamedSandboxTakesSessionsWithoutADeeperMatch() {
+        var records = [
+            record("local", repo("/Users/u/code/sandbox")),
+            record("other", repo("/Users/u/code/agenttacho")),
+            record("f", foreign("/sandbox/experiments/src")),
+            record("deeper", foreign("/sandbox/agenttacho/src")),
+        ]
+        var matcher = ForeignProjectMatcher()
+        _ = matcher.apply(&records)
+        #expect(rootPath(records, "f") == "/Users/u/code/sandbox")
+        #expect(rootPath(records, "deeper") == "/Users/u/code/agenttacho")
+    }
+
+    /// A bare clone keeps its `.git` suffixed name, so it is no match for
+    /// the folder name without the suffix (edge case "bare clone").
+    @Test func aBareCloneDoesNotMatchTheNameWithoutItsSuffix() {
+        var records = [
+            record("local", repo("/Users/u/src/project.git")),
+            record("f", foreign("/sandbox/project")),
+        ]
+        var matcher = ForeignProjectMatcher()
+        _ = matcher.apply(&records)
+        #expect(rootPath(records, "f") == "/sandbox/project")
+    }
+
     // MARK: Memo (SC-004)
 
     /// One decision per foreign directory per change of local names: 200
@@ -227,6 +268,49 @@ import Testing
         _ = matcher.apply(&third)
         #expect(rootPath(third, "f") == "/sandbox/experiments/src")
         #expect(matcher.decisionCount == 3)
+    }
+
+    /// A local repository that moves to another root under the same name
+    /// changes the local set too: the foreign sessions follow the new root
+    /// (FR-007).
+    @Test func aRepositoryMovedUnderTheSameNameIsFollowed() {
+        let foreigns = [record("f", foreign("/sandbox/agenttacho"))]
+        var matcher = ForeignProjectMatcher()
+
+        var first = foreigns + [record("l", repo("/Users/u/code/agenttacho"))]
+        _ = matcher.apply(&first)
+        #expect(rootPath(first, "f") == "/Users/u/code/agenttacho")
+
+        var second = foreigns + [record("l", repo("/Users/u/forks/agenttacho"))]
+        _ = matcher.apply(&second)
+        #expect(rootPath(second, "f") == "/Users/u/forks/agenttacho")
+        #expect(matcher.decisionCount == 2)
+    }
+
+    /// Without `writeLog` the memo is kept, no line is returned, and the
+    /// log state is untouched: the next run with the earlier numbers writes
+    /// nothing (FR-006, SC-004).
+    @Test func applyWithoutWriteLogKeepsTheMemoButNotTheLogState() {
+        let local = record("l", repo("/Users/u/code/agenttacho"))
+        let foreigns = [record("f1", foreign("/sandbox/agenttacho")), record("f2", foreign("/sandbox/experiments"))]
+        var matcher = ForeignProjectMatcher()
+
+        var full = [local] + foreigns
+        #expect(matcher.apply(&full).count == 1)
+        #expect(matcher.decisionCount == 2)
+
+        // Two incomplete runs in a row: decided once for their name set.
+        var partial = foreigns
+        #expect(matcher.apply(&partial, writeLog: false).isEmpty)
+        #expect(rootPath(partial, "f1") == "/sandbox/agenttacho")
+        var partialAgain = foreigns
+        #expect(matcher.apply(&partialAgain, writeLog: false).isEmpty)
+        #expect(matcher.decisionCount == 4)
+
+        // Complete again with the numbers of the last written line.
+        var again = [local] + foreigns
+        #expect(matcher.apply(&again).isEmpty)
+        #expect(rootPath(again, "f1") == "/Users/u/code/agenttacho")
     }
 
     // MARK: Log lines (research R7)

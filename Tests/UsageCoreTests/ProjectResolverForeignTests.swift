@@ -2,9 +2,18 @@ import Foundation
 import Testing
 @testable import UsageCore
 
-/// Project kinds and foreign working directories (spec 051 FR-004 to FR-006,
-/// data-model.md `Project.kind`, contracts/project-matching.md
-/// "ProjectResolver").
+/// The invented remote paths of the spec 051 tests (`/sandbox/...`,
+/// `/home/dev/...`, FR-013) are foreign only while they are absent on the
+/// test machine; a host that has them (an OpenShell sandbox runs in
+/// `/sandbox`) fails this precondition instead of a misleading assertion.
+func requireInventedRemotePathsAbsent() throws {
+    for path in ["/sandbox", "/home/dev"] {
+        try #require(!FileManager.default.fileExists(atPath: path),
+                     "\(path) exists on this machine, so the spec 051 remote paths are not foreign here")
+    }
+}
+
+/// Project kinds and foreign working directories (spec 051 FR-004 to FR-006).
 @Suite struct ProjectResolverForeignTests {
     private func clean(_ url: URL) -> String { (url.path as NSString).standardizingPath }
 
@@ -82,6 +91,7 @@ import Testing
     /// searchable ancestor, is foreign and writes no note (spec 051 FR-004,
     /// FR-006).
     @Test func sandboxPathOutsideHomeIsForeignWithoutANote() throws {
+        try requireInventedRemotePathsAbsent()
         let home = try makeTempDirectory("foreign-home")
         defer { try? FileManager.default.removeItem(at: home) }
 
@@ -126,6 +136,26 @@ import Testing
         #expect(resolver.project(forCwd: home.appendingPathComponent("gone").path)?.kind == .folder)
     }
 
+    /// `/private/var/...` and `/var/...` name the same folder: a missing
+    /// folder below the home stays inside it whichever spelling the home and
+    /// the working directory use (spec 051 FR-004).
+    @Test func privatePrefixSpellingsCompareAsTheSameHome() throws {
+        let root = try makeTempDirectory("foreign-private")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let short = (root.path as NSString).standardizingPath
+        try #require(short.hasPrefix("/var/") || short.hasPrefix("/tmp/"), "the temporary folder is expected below /var or /tmp")
+        let home = short + "/h"
+        try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+
+        let resolver = ProjectResolver(home: home)
+        #expect(resolver.project(forCwd: "/private" + home + "/gone/project")?.kind == .folder)
+        #expect(resolver.drainNotes().count == 1)
+
+        let privateHome = ProjectResolver(home: "/private" + home)
+        #expect(privateHome.project(forCwd: home + "/gone/other")?.kind == .folder)
+        #expect(privateHome.drainNotes().count == 1)
+    }
+
     /// A deleted worktree inside home still belongs to its repository and is
     /// never foreign (spec 051 edge cases).
     @Test func deletedWorktreeInsideHomeStillResolvesToItsRepository() throws {
@@ -145,6 +175,7 @@ import Testing
     /// Foreign results are cached like any other: repeated lookups do not
     /// walk the file system again (spec 051 SC-004).
     @Test func repeatedForeignLookupsHitTheCache() throws {
+        try requireInventedRemotePathsAbsent()
         let home = try makeTempDirectory("foreign-cache")
         defer { try? FileManager.default.removeItem(at: home) }
 
@@ -158,7 +189,7 @@ import Testing
 
     /// When the nearest existing ancestor denies search, the walk could
     /// determine nothing below it: the directory is not foreign and keeps
-    /// today's warning (spec 051 research R2).
+    /// today's warning (spec 051 FR-004: absence must be determinable).
     @Test func unsearchableAncestorOutsideHomeKeepsTheWarningAndFolderKind() throws {
         let root = try makeTempDirectory("foreign-unsearchable")
         defer { try? FileManager.default.removeItem(at: root) }

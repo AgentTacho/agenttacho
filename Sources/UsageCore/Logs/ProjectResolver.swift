@@ -2,7 +2,11 @@ import Foundation
 
 /// The project a usage record belongs to: the git repository root of the
 /// session's working directory, or that directory itself outside a
-/// repository (spec 2026-10-14 project breakdown).
+/// repository (spec 2026-10-14 project breakdown). Equality and hashing
+/// use `rootPath` only: `kind` records how one resolver got there, and the
+/// separate resolvers of the three harnesses may see one root differently
+/// (their caches are of different ages), so rows must not split by kind
+/// (spec 051 FR-005, FR-007).
 public struct Project: Equatable, Hashable, Sendable {
     /// How the resolver arrived at a project (spec 051 FR-004, FR-005).
     public enum Kind: Sendable {
@@ -10,11 +14,14 @@ public struct Project: Equatable, Hashable, Sendable {
         /// file, bare clones included); the only kind that is a match
         /// target for foreign working directories (spec 051 FR-005).
         case repository
-        /// A directory without a repository, or a fallback inside the home
-        /// folder; never a match target (spec 051 FR-005).
+        /// A directory without a repository, a fallback inside the home
+        /// folder, or a missing directory whose absence the walk could not
+        /// determine (its nearest existing folder denies search); never a
+        /// match target (spec 051 FR-004, FR-005).
         case folder
         /// A working directory from another machine: missing here, no
-        /// repository around it, outside the home folder (spec 051 FR-004).
+        /// repository around it, outside the home folder, and the walk could
+        /// tell that it is absent (spec 051 FR-004).
         case foreign
     }
 
@@ -37,6 +44,7 @@ public struct Project: Equatable, Hashable, Sendable {
         self.kind = kind
     }
 
+    // By `rootPath` alone, see the type's comment.
     public static func == (lhs: Project, rhs: Project) -> Bool {
         lhs.rootPath == rhs.rootPath
     }

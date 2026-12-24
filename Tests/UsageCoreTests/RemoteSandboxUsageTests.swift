@@ -18,6 +18,7 @@ struct HarvestFixture {
     let resolver: ProjectResolver
 
     init(_ name: String) throws {
+        try requireInventedRemotePathsAbsent()
         home = try makeTempDirectory("remote-sandbox-\(name)")
         let repoURL = home.appendingPathComponent("code/agenttacho")
         try FileManager.default.createDirectory(at: repoURL.appendingPathComponent(".git"), withIntermediateDirectories: true)
@@ -164,6 +165,78 @@ struct HarvestFixture {
         // The summary is not written again with unchanged numbers.
         let lines = try HarvestFixture.logText(dir).components(separatedBy: "\n").filter { $0.contains("[projects]") }
         #expect(lines.count == 1)
+    }
+
+    /// Edge cases "local project first appears" and "local project
+    /// disappears", end to end: the harvested session joins the repository
+    /// in the refresh in which its first local session appears and goes back
+    /// in the refresh in which the last one is gone; the account total never
+    /// changes with the move (FR-007, SC-002).
+    @Test func harvestedSessionsFollowALocalProjectAsItComesAndGoes() async throws {
+        let f = try HarvestFixture("us1-comes-and-goes")
+        defer { f.remove() }
+        try f.writeClaudeSession(in: f.harvest("hostA", "main").appendingPathComponent("claude"), file: "remote",
+                                 lines: [HarvestFixture.claudeLine("remote1", cwd: "/sandbox/agenttacho")])
+        let (coordinator, dir) = try await f.coordinator(HarvestFixture.configuration())
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func rows(_ snapshot: UsageSnapshot) -> [String?] {
+            snapshot.subscriptions["acc-max"]?.breakdown.perProject.map { $0.project?.rootPath } ?? []
+        }
+
+        let before = await coordinator.refreshAndWait()
+        #expect(rows(before) == ["/sandbox/agenttacho"])
+        #expect(before.subscriptions["acc-max"]?.breakdown.totalTokens == 110)
+
+        try f.writeLocalClaudeSession()
+        let joined = await coordinator.refreshAndWait()
+        #expect(rows(joined) == [f.repo])
+        #expect(joined.subscriptions["acc-max"]?.breakdown.perProject.first?.totalTokens == 2 * 110)
+        #expect(joined.subscriptions["acc-max"]?.breakdown.totalTokens == 2 * 110)
+
+        try FileManager.default.removeItem(at: f.home.appendingPathComponent(".claude/projects/p/local.jsonl"))
+        let gone = await coordinator.refreshAndWait()
+        #expect(rows(gone) == ["/sandbox/agenttacho"])
+        #expect(gone.subscriptions["acc-max"]?.breakdown.totalTokens == 110)
+    }
+
+    /// A refresh whose record source fails holds only part of the records:
+    /// it writes no summary line from them, and the next healthy refresh
+    /// with the earlier numbers writes none either (FR-006).
+    @Test func aFailedRefreshWritesNoSummaryFromItsPartialRecords() async throws {
+        func record(_ id: String, _ project: Project) -> UsageRecord {
+            UsageRecord(messageId: id, timestamp: HarvestFixture.now.addingTimeInterval(-3600), model: "claude-opus-4-6",
+                        canonicalModel: "claude-opus-4-6", requestId: "req_011\(id)", accountId: nil, inputTokens: 100,
+                        outputTokens: 10, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0, cacheReadTokens: 0, costUSD: nil,
+                        project: project)
+        }
+        let local = FakeLogSource()
+        local.records = [record("local", Project(rootPath: "/Users/u/code/agenttacho", kind: .repository))]
+        let remote = StaticSource(name: "harvested", output: .records([
+            record("r1", Project(rootPath: "/sandbox/agenttacho", kind: .foreign)),
+            record("r2", Project(rootPath: "/sandbox/experiments", kind: .foreign)),
+        ]))
+        let (coordinator, dir) = try makeCoordinator(name: "remote-sandbox-failed", clock: { HarvestFixture.now })
+        defer { try? FileManager.default.removeItem(at: dir) }
+        await coordinator.register(local)
+        await coordinator.register(remote)
+        func projectLines() throws -> [String] {
+            try HarvestFixture.logText(dir).components(separatedBy: "\n").filter { $0.contains("[projects]") }
+        }
+
+        _ = await coordinator.refreshAndWait()
+        #expect(try projectLines().count == 1)
+        #expect(try projectLines().last?.contains("foreign working directories: 2, matched 1, own project 1") == true)
+
+        // The local source fails: the remaining records alone would give
+        // "matched 0, own project 2".
+        local.fail = true
+        _ = await coordinator.refreshAndWait()
+        #expect(try projectLines().count == 1)
+
+        // Healthy again with the earlier numbers: nothing new to write.
+        local.fail = false
+        _ = await coordinator.refreshAndWait()
+        #expect(try projectLines().count == 1)
     }
 
     /// US1 scenario 3 end to end: a remote-only repository keeps one row per

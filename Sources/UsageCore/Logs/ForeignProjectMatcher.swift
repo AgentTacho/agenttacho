@@ -45,7 +45,7 @@ public struct ForeignProjectMatcher {
     private var ambiguityCounts: [String: Int] = [:]
     /// Decisions taken since creation; at most one per foreign directory per
     /// change of the local names (spec 051 SC-004).
-    public private(set) var decisionCount = 0
+    private(set) var decisionCount = 0
 
     public init() {}
 
@@ -53,8 +53,10 @@ public struct ForeignProjectMatcher {
     /// matches exactly one local repository, and returns the diagnostic
     /// lines of this run (spec 051 FR-005 to FR-007, research R7). Only
     /// `project` changes, so totals per account and day stay the same
-    /// (spec 051 FR-007, SC-002).
-    public mutating func apply(_ records: inout [UsageRecord]) -> [DiagnosticMessage] {
+    /// (spec 051 FR-007, SC-002). Without `writeLog` the memo is kept but
+    /// no line is returned and the log state stays as it was, for a refresh
+    /// whose records are incomplete (spec 051 FR-006, SC-004).
+    public mutating func apply(_ records: inout [UsageRecord], writeLog: Bool = true) -> [DiagnosticMessage] {
         // Local repositories of this refresh, across all harnesses and
         // accounts; plain folders and foreign projects never count (spec
         // 051 FR-005, clarification Q1).
@@ -77,7 +79,7 @@ public struct ForeignProjectMatcher {
                 records[index].project = local
             }
         }
-        return messages(for: foreignRoots)
+        return writeLog ? messages(for: foreignRoots) : []
     }
 
     /// The memoized decision for one foreign root path: the deepest folder

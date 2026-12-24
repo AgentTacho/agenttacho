@@ -775,8 +775,12 @@ public actor RefreshCoordinator {
         // decide where foreign working directories count. The sources keep
         // their own records untouched, so each refresh matches fresh ones
         // and a vanished local project lets its foreign sessions go back
-        // (spec 051 FR-005, FR-007, FR-008, research R4).
-        for message in foreignProjects.apply(&records) {
+        // (spec 051 FR-005, FR-007, FR-008, research R4). A refresh whose
+        // record source failed holds part of the records: they are still
+        // matched, since the subscriptions' breakdowns are built from them,
+        // and the memo is kept, but no summary line is written from the
+        // partial numbers (spec 051 FR-006, SC-004).
+        for message in foreignProjects.apply(&records, writeLog: !recordSourceFailed) {
             log.append(source: "projects", message: message.text, level: message.level)
         }
 

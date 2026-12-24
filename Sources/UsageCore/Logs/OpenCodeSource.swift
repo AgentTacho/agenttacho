@@ -224,8 +224,8 @@ public actor OpenCodeSource: WindowSensitiveSource {
         var stale = false
         var rowsRead = 0
         var present = Set<String>()
-        /// Per database read, the location that read it, for the origin
-        /// labels and the wildcard lines (spec 051 FR-009, FR-010).
+        // Per database read, the location that read it, for the origin
+        // labels and the wildcard lines (spec 051 FR-009, FR-010).
         var locationByKey: [String: Location] = [:]
 
         let resolved = resolve(configuration)
