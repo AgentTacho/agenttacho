@@ -189,6 +189,10 @@ public actor RefreshCoordinator {
     /// configuration than the refresh before it, so a budget's spend can
     /// have jumped without use (spec 050 FR-010).
     private var sourcesChangedInLastRefresh = false
+    /// Moves records of foreign working directories to the local repository
+    /// their folder name names; kept across refreshes for its memo and its
+    /// log state (spec 051 FR-005 to FR-007, research R4, R5).
+    private var foreignProjects = ForeignProjectMatcher()
 
     public private(set) var refreshCount = 0
     public private(set) var latestSnapshot: UsageSnapshot?
@@ -765,6 +769,15 @@ public actor RefreshCoordinator {
                 }
                 return copy
             }
+        }
+
+        // The local repositories of this refresh, across all harnesses,
+        // decide where foreign working directories count. The sources keep
+        // their own records untouched, so each refresh matches fresh ones
+        // and a vanished local project lets its foreign sessions go back
+        // (spec 051 FR-005, FR-007, FR-008, research R4).
+        for message in foreignProjects.apply(&records) {
+            log.append(source: "projects", message: message.text, level: message.level)
         }
 
         var snapshot = aggregator.aggregate(records: records, subscriptions: subscriptions,
