@@ -18,7 +18,7 @@ Swift package: `Sources/UsageCore/...`, `Tests/UsageCoreTests/...`. Build and te
 
 ## Phase 1: Setup
 
-- [ ] T001 Confirm the baseline is green with `make test` before any change, and note the test count in the commit message of T002
+- [X] T001 Confirm the baseline is green with `make test` before any change, and note the test count in the commit message of T002
 
 ---
 
@@ -26,8 +26,8 @@ Swift package: `Sources/UsageCore/...`, `Tests/UsageCoreTests/...`. Build and te
 
 **Purpose**: the matcher (US1) and the foreign detection both need `Project.Kind`.
 
-- [ ] T002 Write failing tests for `Project.Kind` in `Tests/UsageCoreTests/ProjectResolverForeignTests.swift`: a working directory inside a repository resolves to kind `.repository` (git folder, worktree `.git` file, bare clone named `x.git`); an existing folder without repository to `.folder`; `Project(rootPath:)` defaults to `.folder`; two projects with the same `rootPath` and different kinds are equal and hash equally (data-model.md `Project.kind`)
-- [ ] T003 Add `Project.Kind` (`repository`, `folder`, `foreign`) and the `kind` field with `==`/`hash` on `rootPath` only, and set `.repository` wherever the resolver returns a git root, in `Sources/UsageCore/Logs/ProjectResolver.swift` (data-model.md `Project.kind`; spec 051 FR-005); make T002 pass
+- [X] T002 Write failing tests for `Project.Kind` in `Tests/UsageCoreTests/ProjectResolverForeignTests.swift`: a working directory inside a repository resolves to kind `.repository` (git folder, worktree `.git` file, bare clone named `x.git`); an existing folder without repository to `.folder`; `Project(rootPath:)` defaults to `.folder`; two projects with the same `rootPath` and different kinds are equal and hash equally (data-model.md `Project.kind`)
+- [X] T003 Add `Project.Kind` (`repository`, `folder`, `foreign`) and the `kind` field with `==`/`hash` on `rootPath` only, and set `.repository` wherever the resolver returns a git root, in `Sources/UsageCore/Logs/ProjectResolver.swift` (data-model.md `Project.kind`; spec 051 FR-005); make T002 pass
 
 **Checkpoint**: `make test` green; no behavior change.
 
