@@ -96,8 +96,8 @@ Swift package: `Sources/UsageCore/...`, `Tests/UsageCoreTests/...`. Build and te
 - [X] T019 [P] Document feeding sessions from other machines in `docs/configuration.md`: a tool copies each sandbox's agent folders into one folder per machine and sandbox, listed with `*` per level; matching by deepest folder name to local repositories; ambiguous, common-name (`src`) and top-level-name (`sandbox`) cases; bare clones; remote-only repositories split per working directory; one folder per sandbox because records in different folders count separately; the new log lines (spec FR-003, FR-012, FR-013)
 - [X] T020 [P] Update `README.md` data sources and the per-project breakdown paragraph with a short version of T019 and a link to `docs/configuration.md`; check that "Security and privacy" stays true without a wording change (spec FR-011, FR-012; constitution III)
 - [X] T021 Scan the diff for real machine, tool or user names and em or en dashes (`rg -n "trurl|corgi|\x{2014}|\x{2013}"` over changed files) and fix any hit (spec FR-013)
-- [ ] T022 Run `make test` and `make test-release`; all green
-- [ ] T023 Walk through `specs/051-remote-sandbox-usage/quickstart.md` "Automated" and confirm the four new suites ran
+- [X] T022 Run `make test` and `make test-release`; all green
+- [X] T023 Walk through `specs/051-remote-sandbox-usage/quickstart.md` "Automated" and confirm the four new suites ran
 
 ---
 
