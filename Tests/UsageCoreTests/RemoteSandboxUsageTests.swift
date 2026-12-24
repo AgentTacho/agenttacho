@@ -186,3 +186,74 @@ struct HarvestFixture {
         #expect(try HarvestFixture.logText(dir).contains("[projects] foreign working directories: 2, matched 0, own project 2"))
     }
 }
+
+/// spec 051 US2 scenarios 1 to 3, FR-001, FR-002, FR-003, SC-003: several
+/// machines and sandboxes through one entry with two `*` levels.
+@Suite struct RemoteSandboxFoldersTests {
+    private func claudeTokens(_ snapshot: UsageSnapshot) -> Int {
+        snapshot.subscriptions["acc-max"]?.breakdown.totalTokens ?? -1
+    }
+
+    private func writeSandbox(_ f: HarvestFixture, _ machine: String, _ sandbox: String, id: String) throws {
+        try f.writeClaudeSession(in: f.harvest(machine, sandbox).appendingPathComponent("claude"), file: "s-\(id)",
+                                 lines: [HarvestFixture.claudeLine(id, cwd: "/sandbox/agenttacho")])
+    }
+
+    @Test func oneEntryFollowsSandboxFoldersAsTheyComeAndGo() async throws {
+        let f = try HarvestFixture("us2-folders")
+        defer { f.remove() }
+        try writeSandbox(f, "hostA", "main", id: "a1")
+        try writeSandbox(f, "hostA", "review", id: "a2")
+        try writeSandbox(f, "hostB", "main", id: "b1")
+
+        let (coordinator, dir) = try await f.coordinator(HarvestFixture.configuration())
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // US2 scenario 1: all three folders count.
+        #expect(claudeTokens(await coordinator.refreshAndWait()) == 3 * 110)
+
+        // US2 scenario 2: a new sandbox folder counts at the next refresh,
+        // without a configuration change (SC-003).
+        try writeSandbox(f, "hostB", "review", id: "b2")
+        #expect(claudeTokens(await coordinator.refreshAndWait()) == 4 * 110)
+
+        // US2 scenario 3: a removed folder stops counting.
+        try FileManager.default.removeItem(at: f.harvest("hostA", "review"))
+        #expect(claudeTokens(await coordinator.refreshAndWait()) == 3 * 110)
+    }
+
+    /// FR-003: records in different folders count separately, so a session
+    /// file copied into two harvested folders counts twice.
+    @Test func theSameSessionFileInTwoFoldersCountsTwice() async throws {
+        let f = try HarvestFixture("us2-twice")
+        defer { f.remove() }
+        try writeSandbox(f, "hostA", "main", id: "same")
+        try writeSandbox(f, "hostA", "restored", id: "same")
+
+        let (coordinator, dir) = try await f.coordinator(HarvestFixture.configuration())
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(claudeTokens(await coordinator.refreshAndWait()) == 2 * 110)
+    }
+
+    /// FR-002: listing a harvested folder on an account does not force its
+    /// sessions onto that account; a Vertex request id counts for the
+    /// Vertex account.
+    @Test func harvestedSessionsKeepTheirAttribution() async throws {
+        let f = try HarvestFixture("us2-attribution")
+        defer { f.remove() }
+        try f.writeClaudeSession(in: f.harvest("hostA", "main").appendingPathComponent("claude"), file: "mixed", lines: [
+            HarvestFixture.claudeLine("own", cwd: "/sandbox/agenttacho"),
+            HarvestFixture.claudeLine("vx", cwd: "/sandbox/agenttacho", at: "2026-10-13T09:10:00Z", requestId: "req_vrtx_011vx"),
+        ])
+        var configuration = HarvestFixture.configuration()
+        configuration.accounts.append(Account(id: "acc-vertex", displayName: "Vertex",
+                                              kind: .tokenBased(TokenBasedSettings(membership: .ownBudget(BudgetSettings(budgetUSD: 50)),
+                                                                                   sessionKind: .claudeCodeVertex))))
+
+        let (coordinator, dir) = try await f.coordinator(configuration)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let snapshot = await coordinator.refreshAndWait()
+        #expect(claudeTokens(snapshot) == 110)
+        #expect(snapshot.tokenAccounts["acc-vertex"]?.breakdown.totalTokens == 110)
+    }
+}
+

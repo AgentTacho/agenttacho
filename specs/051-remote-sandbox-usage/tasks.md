@@ -61,8 +61,8 @@ Swift package: `Sources/UsageCore/...`, `Tests/UsageCoreTests/...`. Build and te
 
 **Independent Test**: spec US2 independent test.
 
-- [ ] T010 [P] [US2] Tests in `Tests/UsageCoreTests/RemoteSandboxUsageTests.swift`: the entry `~/agent-sessions/harvest/*/*/agents/claude` reads `hostA/main`, `hostA/review` and `hostB/main`; a fourth folder counts at the next refresh without a configuration change; a removed folder stops counting; the same session file in two folders counts twice; a harvested session whose request id names another account counts for that account, not for the account listing the folder (spec FR-001, FR-002, FR-003, US2 scenarios 1 to 3)
-- [ ] T011 [P] [US2] Test in `Tests/UsageCoreTests/WildcardExpanderTests.swift` (or the existing expander test file) that a two-level entry with more than 100 final matches reads the first 100 in path order and reports the full match count (spec FR-001 cap rule); fix `Sources/UsageCore/Logs/WildcardExpander.swift` only if the test fails
+- [X] T010 [P] [US2] Tests in `Tests/UsageCoreTests/RemoteSandboxUsageTests.swift`: the entry `~/agent-sessions/harvest/*/*/agents/claude` reads `hostA/main`, `hostA/review` and `hostB/main`; a fourth folder counts at the next refresh without a configuration change; a removed folder stops counting; the same session file in two folders counts twice; a harvested session whose request id names another account counts for that account, not for the account listing the folder (spec FR-001, FR-002, FR-003, US2 scenarios 1 to 3)
+- [X] T011 [P] [US2] Test in `Tests/UsageCoreTests/WildcardExpanderTests.swift` (or the existing expander test file) that a two-level entry with more than 100 final matches reads the first 100 in path order and reports the full match count (spec FR-001 cap rule); fix `Sources/UsageCore/Logs/WildcardExpander.swift` only if the test fails
 
 **Checkpoint**: US1 and US2 both pass.
 

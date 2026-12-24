@@ -135,6 +135,29 @@ import Testing
         #expect(expansion.canonicalPaths == expansion.paths)
     }
 
+    /// Two `*` levels (machine and sandbox) share one cap: the whole entry
+    /// reads the first 100 final matches in path order and reports the full
+    /// count (spec 051 FR-001).
+    @Test func capCountsTheFinalMatchesOfTwoStarLevels() {
+        let harvest = home + "/agent-sessions/harvest"
+        let fs = InMemoryDirectoryFileSystem()
+        for machine in ["hostA", "hostB", "hostC"] {
+            for sandbox in 0..<40 {
+                fs.addFolder(harvest + "/\(machine)/box-\(String(format: "%02d", sandbox))/agents/claude")
+            }
+        }
+        // A sandbox folder without the harness folder is no match.
+        fs.addFolder(harvest + "/hostA/empty/agents")
+        let expansion = Self.expand("~/agent-sessions/harvest/*/*/agents/claude", fs)
+        #expect(expansion.matched == 120)
+        #expect(expansion.paths.count == 100)
+        #expect(expansion.isCapped)
+        #expect(expansion.paths.first == harvest + "/hostA/box-00/agents/claude")
+        #expect(expansion.paths[40] == harvest + "/hostB/box-00/agents/claude")
+        #expect(expansion.paths.last == harvest + "/hostC/box-19/agents/claude")
+        #expect(expansion.paths == expansion.paths.sorted())
+    }
+
     /// Exactly 100 matches are all read and not capped (FR-005 boundary).
     @Test func exactlyHundredIsNotCapped() {
         let fs = InMemoryDirectoryFileSystem()
