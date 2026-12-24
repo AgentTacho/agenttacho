@@ -63,7 +63,7 @@ public actor SessionLogSource: WindowSensitiveSource {
     /// holds the classifier rows, injectable for tests of its limits.
     public init(paths: Paths = Paths(), log: DiagnosticLog? = nil, builtInPrices: PriceTable? = nil,
                 importedPrices: ImportedPriceStore? = nil,
-                scanner: LogDirectoryScanner = LogDirectoryScanner(), index: LogIndex = LogIndex(),
+                scanner: LogDirectoryScanner = LogDirectoryScanner(), index: LogIndex? = nil,
                 fileSystem: any DirectoryFileSystem = LocalDirectoryFileSystem(),
                 workers: ScanWorkers = .default, scanTargets: [ScanTarget]? = nil,
                 probe: DecisionLogProbe = DecisionLogProbe(),
@@ -73,7 +73,10 @@ public actor SessionLogSource: WindowSensitiveSource {
         self.scanner = scanner
         self.builtInPrices = try builtInPrices ?? PriceTable.builtIn()
         self.importedPrices = importedPrices
-        self.index = index
+        // The default index resolves projects against this home folder,
+        // so missing directories outside it count as foreign (spec 051
+        // FR-004).
+        self.index = index ?? LogIndex(projectResolver: ProjectResolver(home: paths.home.path))
         self.fileSystem = fileSystem
         self.workers = workers
         self.scanTargets = scanTargets
@@ -120,20 +123,10 @@ public actor SessionLogSource: WindowSensitiveSource {
         for note in scan.routineNotes {
             log?.append(source: name, message: note, level: .info)
         }
-        // One line per wildcard entry, so a user can tell whether it matched
-        // (spec 035 FR-016), and the cap line when it is due (FR-005).
-        for report in resolution.wildcards {
-            log?.append(source: name, message: "wildcard \"\(report.entry)\": \(report.matched) folder(s) matched", level: .info)
-            for message in report.listingMessages {
-                log?.append(source: name, message: message.text, level: message.level)
-            }
-        }
-        for message in capLog.messages(for: resolution.wildcards, configuration: context.configuration) {
-            log?.append(source: name, message: message.text, level: message.level)
-        }
         // `errors` holds main directories only, so this fails only when
         // nothing could be scanned and a main directory reported the error.
         if scan.scannedDirectories == 0, !scan.errors.isEmpty {
+            logWildcards(resolution, originLabels: [:], withRecords: [], configuration: context.configuration)
             log?.append(source: name, message: "error: no log directory could be scanned: " + scan.errors.joined(separator: "; "), level: .error)
             throw ScanFailure(description: "no log directory could be scanned: " + scan.errors.joined(separator: "; "))
         }
@@ -153,6 +146,7 @@ public actor SessionLogSource: WindowSensitiveSource {
         let box = UncheckedSendableBox(index)
         let classifierBox = UncheckedSendableBox(classifierIndex)
         let files = scan.files
+        let originLabels = Self.originLabels(of: resolution, paths: paths)
         let window = context.window
         let now = context.now
         let parser = parser
@@ -163,7 +157,7 @@ public actor SessionLogSource: WindowSensitiveSource {
         let (stats, sessionRecords, classifier) = await workers.offload {
             let stats = box.value.update(files: files, window: window, parser: parser, attributor: attributor, pricer: pricer,
                                          profiles: profiles)
-            let sessionRecords = box.value.records
+            let sessionRecords = box.value.records(originLabels: originLabels)
             let classifier = Self.classifierStep(sessionRecords: sessionRecords, index: classifierBox.value, probe: probe,
                                                  window: window, pricer: pricer, now: now)
             return (stats, sessionRecords, classifier)
@@ -177,6 +171,10 @@ public actor SessionLogSource: WindowSensitiveSource {
             let message = Attributor.sitOutLogLine(account: account)
             log?.append(source: name, message: message.text, level: message.level)
         }
+        // The wildcard lines follow the index update, which knows the
+        // records (spec 051 FR-010).
+        logWildcards(resolution, originLabels: originLabels, withRecords: index.directoriesWithRecords,
+                     configuration: context.configuration)
         // Appended in place: the session records' buffer is not copied.
         var records = sessionRecords
         records.append(contentsOf: classifier.attribution.records)
@@ -196,6 +194,41 @@ public actor SessionLogSource: WindowSensitiveSource {
             log?.append(source: name, message: message.text, level: message.level)
         }
         return .records(records)
+    }
+
+    /// One line per wildcard entry, so a user can tell whether it matched
+    /// (spec 035 FR-016), with the origin labels of its folders that had
+    /// records in the window (spec 051 FR-010), and the cap line when it is
+    /// due (spec 035 FR-005).
+    private func logWildcards(_ resolution: SessionDirectoryResolution, originLabels: [String: String],
+                              withRecords: Set<String>, configuration: Configuration) {
+        for report in resolution.wildcards {
+            let labels = resolution.directories.lazy
+                .filter { $0.origin == .wildcard(entry: report.entry) && withRecords.contains($0.canonical) }
+                .compactMap { originLabels[$0.canonical] }
+            log?.append(source: name, message: "wildcard \"\(report.entry)\": \(report.matched) folder(s) matched"
+                        + OriginLabel.logSuffix(labels), level: .info)
+            for message in report.listingMessages {
+                log?.append(source: name, message: message.text, level: message.level)
+            }
+        }
+        for message in capLog.messages(for: resolution.wildcards, configuration: configuration) {
+            log?.append(source: name, message: message.text, level: message.level)
+        }
+    }
+
+    /// The origin label of every directory a wildcard entry matched, keyed
+    /// by canonical directory; a directory named by several routes takes
+    /// the label of the first, as the resolution records it (spec 051
+    /// FR-009).
+    static func originLabels(of resolution: SessionDirectoryResolution, paths: Paths) -> [String: String] {
+        var labels: [String: String] = [:]
+        for directory in resolution.directories {
+            guard case .wildcard(let entry) = directory.origin,
+                  let label = OriginLabel.label(entry: entry, path: directory.path, paths: paths) else { continue }
+            labels[directory.canonical] = label
+        }
+        return labels
     }
 
     /// What the classifier step of one refresh produced (spec 045 plan

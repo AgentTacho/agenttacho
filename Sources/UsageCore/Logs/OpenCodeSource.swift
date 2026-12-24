@@ -110,29 +110,39 @@ public actor OpenCodeSource: WindowSensitiveSource {
     /// `importedPrices` supplies the imported layer of the price table; its
     /// current value is read on every refresh, as for `SessionLogSource`.
     public init(paths: Paths = Paths(), log: DiagnosticLog? = nil, builtInPrices: PriceTable? = nil,
-                importedPrices: ImportedPriceStore? = nil, projectResolver: ProjectResolver = ProjectResolver(),
+                importedPrices: ImportedPriceStore? = nil, projectResolver: ProjectResolver? = nil,
                 fileSystem: any DirectoryFileSystem = LocalDirectoryFileSystem()) throws {
         self.paths = paths
         self.log = log
         self.builtInPrices = try builtInPrices ?? PriceTable.builtIn()
         self.importedPrices = importedPrices
-        self.projects = projectResolver
+        // Missing directories outside this home folder count as foreign
+        // (spec 051 FR-004).
+        self.projects = projectResolver ?? ProjectResolver(home: paths.home.path)
         self.fileSystem = fileSystem
     }
 
     /// A configured data directory: expanded path, whether it is the
-    /// default location (skipped silently when missing, FR-002), and
-    /// whether a wildcard entry matched it (skipped silently without an
-    /// `opencode.db`, spec 035 FR-013).
+    /// default location (skipped silently when missing, FR-002), and the
+    /// wildcard entry that matched it (skipped silently without an
+    /// `opencode.db`, spec 035 FR-013) with the origin label of the match
+    /// (spec 051 FR-009).
     public struct Location: Equatable, Sendable {
         public let directory: String
         public let isDefault: Bool
-        public let isWildcardMatch: Bool
+        /// The entry whose `*` matched this directory first in
+        /// configuration order; nil for the default and literal entries.
+        public let wildcardEntry: String?
+        /// The folder names the entry's `*` segments matched (spec 051
+        /// FR-009); nil unless a wildcard entry matched.
+        public let originLabel: String?
+        public var isWildcardMatch: Bool { wildcardEntry != nil }
 
-        public init(directory: String, isDefault: Bool, isWildcardMatch: Bool = false) {
+        public init(directory: String, isDefault: Bool, wildcardEntry: String? = nil, originLabel: String? = nil) {
             self.directory = directory
             self.isDefault = isDefault
-            self.isWildcardMatch = isWildcardMatch
+            self.wildcardEntry = wildcardEntry
+            self.originLabel = originLabel
         }
     }
 
@@ -172,7 +182,8 @@ public actor OpenCodeSource: WindowSensitiveSource {
             for (path, canonical) in zip(expansion.paths, expansion.canonicalPaths)
             where index[path] == nil && canonicalSeen.insert(canonical).inserted {
                 index[path] = result.count
-                result.append(Location(directory: path, isDefault: false, isWildcardMatch: true))
+                result.append(Location(directory: path, isDefault: false, wildcardEntry: dir,
+                                       originLabel: OriginLabel.label(entry: dir, path: path, paths: paths)))
             }
         }
         return (result, wildcards)
@@ -213,6 +224,9 @@ public actor OpenCodeSource: WindowSensitiveSource {
         var stale = false
         var rowsRead = 0
         var present = Set<String>()
+        // Per database read, the location that read it, for the origin
+        // labels and the wildcard lines (spec 051 FR-009, FR-010).
+        var locationByKey: [String: Location] = [:]
 
         let resolved = resolve(configuration)
         for report in resolved.wildcards {
@@ -289,6 +303,7 @@ public actor OpenCodeSource: WindowSensitiveSource {
                 log?.append(source: name, message: "\(location.directory): skipped, same database as an earlier location", level: .info)
                 continue
             }
+            locationByKey[key] = location
 
             var state = databases[key] ?? DatabaseState()
             // Rules or prices changed: every message not retried above is
@@ -427,10 +442,28 @@ public actor OpenCodeSource: WindowSensitiveSource {
         databases = databases.filter { present.contains($0.key) }
         lastRowsRead = rowsRead
 
+        // Records of a wildcard match carry its origin label; the stored
+        // records stay unlabeled, so a label follows the current
+        // configuration (spec 051 FR-009).
         let records = databases.keys.sorted().flatMap { key in
-            databases[key]!.messages.values.map(\.record).sorted {
+            let label = locationByKey[key]?.originLabel
+            return databases[key]!.messages.values.map { message in
+                var record = message.record
+                record.originLabel = label
+                return record
+            }.sorted {
                 $0.timestamp != $1.timestamp ? $0.timestamp < $1.timestamp : $0.messageId < $1.messageId
             }
+        }
+        // One line per wildcard entry with the origins that had records in
+        // the window (spec 051 FR-010, as spec 035 FR-016 for the other
+        // harnesses).
+        for report in resolved.wildcards {
+            let labels = locationByKey
+                .filter { $0.value.wildcardEntry == report.entry && !(databases[$0.key]?.messages.isEmpty ?? true) }
+                .compactMap { $0.value.originLabel }
+            log?.append(source: name, message: "wildcard \"\(report.entry)\": \(report.matched) folder(s) matched"
+                        + OriginLabel.logSuffix(labels), level: .info)
         }
         let notes = projects.drainNotes()
         if !notes.isEmpty {

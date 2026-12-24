@@ -63,6 +63,25 @@ import Testing
         #expect(record.costUSD != nil)
     }
 
+    /// spec 051 FR-009: a row takes the origin label its covering sessions
+    /// agree on; sessions of different folders, or none, leave it without.
+    @Test func rowTakesTheOriginLabelItsCoveringSessionsAgreeOn() {
+        func labeled(_ record: UsageRecord, _ label: String?) -> UsageRecord {
+            var copy = record
+            copy.originLabel = label
+            return copy
+        }
+        let early = isoDate("2026-11-12T17:00:00Z")
+        let sessions = [
+            labeled(session("a", at: early, key: "s1"), "hostA/main"),
+            labeled(session("b", at: start, key: "s1"), "hostA/main"),
+            labeled(session("c", at: start, key: "s2"), nil),
+        ]
+        let result = attribute([row(0, at: early.addingTimeInterval(60)), row(1, at: start.addingTimeInterval(60)),
+                                row(2, at: last.addingTimeInterval(3600))], sessions: sessions)
+        #expect(result.records.map(\.originLabel) == ["hostA/main", nil, nil])
+    }
+
     /// FR-005: the span ends 5 minutes after the session's last record.
     @Test func gracePeriodIsFiveMinutes() {
         let result = attribute([row(0, at: last.addingTimeInterval(299)), row(1, at: last.addingTimeInterval(301))],

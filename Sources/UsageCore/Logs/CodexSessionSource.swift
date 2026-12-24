@@ -108,14 +108,16 @@ public actor CodexSessionSource: WindowSensitiveSource {
     /// configuration's Codex homes for the scan; attribution and pricing
     /// still come from the configuration (spec 039 research R8).
     public init(paths: Paths = Paths(), log: DiagnosticLog? = nil, builtInPrices: PriceTable? = nil,
-                importedPrices: ImportedPriceStore? = nil, projectResolver: ProjectResolver = ProjectResolver(),
+                importedPrices: ImportedPriceStore? = nil, projectResolver: ProjectResolver? = nil,
                 fileSystem: any DirectoryFileSystem = LocalDirectoryFileSystem(), workers: ScanWorkers = .default,
                 homes: [String]? = nil) throws {
         self.paths = paths
         self.log = log
         self.builtInPrices = try builtInPrices ?? PriceTable.builtIn()
         self.importedPrices = importedPrices
-        self.projects = projectResolver
+        // Missing directories outside this home folder count as foreign
+        // (spec 051 FR-004).
+        self.projects = projectResolver ?? ProjectResolver(home: paths.home.path)
         self.fileSystem = fileSystem
         self.workers = workers
         self.homeOverride = homes
@@ -368,6 +370,15 @@ public actor CodexSessionSource: WindowSensitiveSource {
         var records: [UsageRecord] = []
         var hints: [String: String] = [:]
         var countByHome: [String: Int] = [:]
+        // The origin label of each home a wildcard entry matched (spec 051
+        // FR-009); the stored records stay unlabeled, so a label follows the
+        // current configuration.
+        var labelByHome: [String: String] = [:]
+        for home in perHome {
+            guard case .wildcard(let entry) = home.origin,
+                  let label = OriginLabel.label(entry: entry, path: home.location, paths: paths) else { continue }
+            labelByHome[home.home] = label
+        }
         let withLines = attributor.needsRawLine
         var claims: [String: String] = [:]
         // As in `LogIndex`: retries of unchanged sessions first, then of
@@ -399,7 +410,10 @@ public actor CodexSessionSource: WindowSensitiveSource {
                 entry.reattribute = tracked.reattribute
                 files[path] = entry
             }
+            let label = labelByHome[entry.home]
             for record in entry.built?.records ?? [] where record.timestamp >= window.start {
+                var record = record
+                record.originLabel = label
                 records.append(record)
                 countByHome[entry.home, default: 0] += 1
             }
@@ -422,7 +436,10 @@ public actor CodexSessionSource: WindowSensitiveSource {
             let matched = perHome.filter { $0.origin == .wildcard(entry: report.entry) }
             let inWindow = matched.reduce(0) { $0 + (countByHome[$1.home] ?? 0) }
             let read = matched.reduce(0) { $0 + $1.filesRead }
-            log?.append(source: name, message: "wildcard \"\(report.entry)\": \(report.matched) folder(s) matched, \(inWindow) record(s) in window, \(read) file(s) read")
+            // The origins that had records in the window (spec 051 FR-010).
+            let labels = matched.lazy.filter { (countByHome[$0.home] ?? 0) > 0 }.compactMap { labelByHome[$0.home] }
+            log?.append(source: name, message: "wildcard \"\(report.entry)\": \(report.matched) folder(s) matched, \(inWindow) record(s) in window, \(read) file(s) read"
+                        + OriginLabel.logSuffix(labels))
             for message in report.listingMessages {
                 log?.append(source: name, message: message.text, level: message.level)
             }

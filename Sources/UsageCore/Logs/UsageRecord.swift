@@ -105,10 +105,16 @@ public struct UsageRecord: Equatable, Sendable {
     /// decision log. Not read by totals, pricing, limits, groups or UI (spec
     /// 045 FR-010).
     public var origin: RecordOrigin
+    /// The machine and sandbox part of the folder the record was read from,
+    /// when a wildcard entry matched that folder (`hostA/main` for
+    /// `~/agent-sessions/harvest/*/*/agents/claude`); nil for main and
+    /// literal directories. Shown only in the diagnostic log (spec 051
+    /// FR-009, FR-010).
+    public var originLabel: String?
 
     public init(messageId: String, timestamp: Date, model: String, canonicalModel: String, requestId: String, accountId: String?, inputTokens: Int, outputTokens: Int, cacheWrite5mTokens: Int, cacheWrite1hTokens: Int, cacheReadTokens: Int, costUSD: Decimal?, project: Project? = nil,
                 harness: Harness = .claudeCode, reasoningTokens: Int = 0, sessionKey: SessionKey? = nil, cwd: String? = nil,
-                origin: RecordOrigin = .session) {
+                origin: RecordOrigin = .session, originLabel: String? = nil) {
         self.messageId = messageId
         self.timestamp = timestamp
         self.model = model
@@ -127,6 +133,7 @@ public struct UsageRecord: Equatable, Sendable {
         self.sessionKey = sessionKey
         self.cwd = cwd
         self.origin = origin
+        self.originLabel = originLabel
     }
 
     /// Copies the raw record's working directory (spec 045 data-model

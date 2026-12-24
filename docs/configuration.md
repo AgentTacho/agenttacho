@@ -210,6 +210,27 @@ Agents that run in a sandbox, for example under OpenShell, keep their sessions i
 
 Then list `~/agent-sessions/openshell/*/claude` or `~/agent-sessions/openshell/*/codex` once under **Additional session directories** of the account the sessions belong to, or `~/agent-sessions/openshell/*/opencode` on General > Sources. Every sandbox folder that exists now or appears later counts from the next refresh on. Keep each copy at least as long as the budget period it should count for: a deleted folder stops counting at the next refresh. Credentials inside a sandbox are placeholders, so plan limits keep coming from the login on this Mac. A `projects`, `sessions` or `opencode.db` link inside a copied folder that leads outside it is not followed, and `*` never lists the home folder or `/` themselves, whatever their spelling.
 
+### Sessions from other machines
+
+Sessions that ran on another machine, for example in an OpenShell sandbox on a remote host, can count here as well. A harvest tool outside AgentTacho copies each sandbox's agent folders to this Mac, one folder per machine and sandbox, such as `~/agent-sessions/harvest/hostA/main/agents/claude`. List them with a `*` for each level that varies, `~/agent-sessions/harvest/*/*/agents/claude`, under **Additional session directories** of the account (`.../agents/codex` likewise, `.../agents/opencode` on General > Sources). The limit of 100 folders counts the folders the whole entry matches. Harvested sessions count for accounts by the same rules as local ones: listing a harvested folder does not force its sessions onto the account.
+
+Keep one folder per sandbox, and recreate a sandbox under its old name. Records in different folders count separately, so a session file that reaches two folders, for example after a sandbox was recreated under a new name and restored from a backup, counts twice.
+
+**Projects.** A session's working directory names a path on the machine where it ran, such as `/sandbox/agenttacho/src`. When that path does not exist on this Mac, no repository is found around it and it lies outside your home folder, AgentTacho matches it by folder name against the local repositories of the same refresh: projects whose root is a git repository on this Mac, from sessions of any harness and account. It compares the folder names from the deepest to the shallowest, and the deepest name that names any local repository decides. When exactly one repository has that name, the session counts for it, so `/sandbox/agenttacho/src` lands in the same `agenttacho` row as your local sessions. Names compare exactly, case included. Account and daily totals do not change, only the project rows do.
+
+- A plain folder without a repository (a session started in `~` or `/tmp`) is never a match, so common folder names do not pull remote sessions into unrelated rows.
+- When the deciding name names two or more local repositories, the session keeps its own project and shallower names are not tried. The log notes the name.
+- A common name decides like any other: `/sandbox/agenttacho/src` goes to a local repository named `src` when exactly one exists, and keeps its own project when several do.
+- A local repository named like a top-level remote folder, such as `sandbox` or `home`, takes every remote session without a deeper match, since all OpenShell working directories start with `/sandbox`.
+- A bare clone is named after its folder (`project.git`), so `/sandbox/project` does not match it.
+- A repository that exists only remotely keeps one row per working directory: `/sandbox/experiments` and `/sandbox/experiments/src` show as `experiments` and `src`. A repository cloned under another folder name in the sandbox does not match either.
+- Inside your home folder a missing directory still counts as a deleted local folder, so sessions from a remote Mac whose home folder has the same path as yours are not matched.
+- A local folder outside your home folder that was deleted or is not mounted (`/Volumes/Drive/repo`) is treated like a remote one.
+
+When a local repository first appears, its remote sessions join it in that same refresh. When its last local session leaves the read window, they go back to rows of their own.
+
+**Log lines.** Instead of a "project fallback" line per remote working directory, a refresh writes one line, `[projects] foreign working directories: 12, matched 10, own project 2`, the first time and whenever the numbers change. An ambiguous name adds `foreign project name "src" names 2 local repositories; sessions keep their own project`, again only when its count changes. Each wildcard entry's line names the machine and sandbox folders that had records, for example `wildcard "~/agent-sessions/harvest/*/*/agents/claude": 3 folder(s) matched, origins: hostA/main, hostA/review, hostB/main`, at most 10 and then `(+N more)`. Each record keeps that origin, but the dropdown does not show it yet.
+
 ## Settings tabs
 
 The settings window has seven tabs:
