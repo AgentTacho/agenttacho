@@ -257,3 +257,142 @@ struct HarvestFixture {
     }
 }
 
+/// spec 051 US3, FR-009, FR-010: records remember the wildcard match they
+/// were read from, and the wildcard log lines name those origins.
+@Suite struct RemoteSandboxOriginTests {
+    static let window = DateInterval(start: isoDate("2026-10-12T00:00:00Z"), end: isoDate("2026-10-19T00:00:00Z"))
+
+    private func context(_ configuration: Configuration) -> RefreshContext {
+        RefreshContext(configuration: configuration, window: Self.window, now: HarvestFixture.now)
+    }
+
+    private func claudeRecords(_ f: HarvestFixture, _ configuration: Configuration, log: URL) async throws -> [UsageRecord] {
+        let source = try SessionLogSource(paths: Paths(home: f.home), log: DiagnosticLog(fileURL: log))
+        guard case .records(let records) = try await source.collect(context: context(configuration)) else { return [] }
+        return records
+    }
+
+    private func codexRecords(_ f: HarvestFixture, _ configuration: Configuration, log: URL) async throws -> [UsageRecord] {
+        let source = try CodexSessionSource(paths: Paths(home: f.home), log: DiagnosticLog(fileURL: log))
+        guard case .recordBatch(let batch) = try await source.collect(context: context(configuration)) else { return [] }
+        return batch.records
+    }
+
+    private func openCodeRecords(_ f: HarvestFixture, _ configuration: Configuration, log: URL) async throws -> [UsageRecord] {
+        let source = try OpenCodeSource(paths: Paths(home: f.home), log: DiagnosticLog(fileURL: log))
+        guard case .recordBatch(let batch) = try await source.collect(context: context(configuration)) else { return [] }
+        return batch.records
+    }
+
+    /// The log line of one wildcard entry.
+    private func wildcardLine(_ log: URL, _ entry: String) throws -> String? {
+        try String(contentsOf: log, encoding: .utf8).components(separatedBy: "\n").last { $0.contains("wildcard \"\(entry)\": ") }
+    }
+
+    /// Two harvested sandboxes, a main directory and a literal additional
+    /// directory, for all three harnesses.
+    private func writeAll(_ f: HarvestFixture) throws {
+        for machine in ["hostA", "hostB"] {
+            let agents = f.harvest(machine, "main")
+            try f.writeClaudeSession(in: agents.appendingPathComponent("claude"), file: "remote",
+                                     lines: [HarvestFixture.claudeLine("c-\(machine)", cwd: "/sandbox/\(machine)-proj")])
+            try f.writeCodexSession(in: agents.appendingPathComponent("codex"), cwd: "/sandbox/\(machine)-proj")
+            try f.writeOpenCodeSession(in: agents.appendingPathComponent("opencode"), cwd: "/sandbox/\(machine)-proj", id: "msg_\(machine)")
+        }
+        try f.writeLocalClaudeSession()
+        try f.writeClaudeSession(in: f.home.appendingPathComponent("agent-sessions/literal/claude"), file: "literal",
+                                 lines: [HarvestFixture.claudeLine("c-literal", cwd: "/sandbox/literal-proj")])
+        try f.writeCodexSession(in: f.home.appendingPathComponent(".codex"), cwd: "/sandbox/main-proj")
+        try f.writeOpenCodeSession(in: f.home.appendingPathComponent(".local/share/opencode"), cwd: "/sandbox/main-proj", id: "msg_main")
+    }
+
+    private func label(_ records: [UsageRecord], project: String) -> [String?] {
+        records.filter { $0.project?.rootPath == project }.map(\.originLabel)
+    }
+
+    @Test func recordsOfWildcardMatchesCarryTheirOriginLabel() async throws {
+        let f = try HarvestFixture("us3-labels")
+        defer { f.remove() }
+        try writeAll(f)
+        let configuration = HarvestFixture.configuration(
+            claudeExtra: [HarvestFixture.claudeEntry, "~/agent-sessions/literal/claude"])
+        let log = f.home.appendingPathComponent("usage.log")
+
+        let claude = try await claudeRecords(f, configuration, log: log)
+        #expect(claude.first { $0.messageId == "msg_c-hostA" }?.originLabel == "hostA/main")
+        #expect(claude.first { $0.messageId == "msg_c-hostB" }?.originLabel == "hostB/main")
+        #expect(claude.first { $0.messageId == "msg_local1" }.map { $0.originLabel == nil } == true)
+        #expect(claude.first { $0.messageId == "msg_c-literal" }.map { $0.originLabel == nil } == true)
+
+        let codex = try await codexRecords(f, configuration, log: log)
+        #expect(!label(codex, project: "/sandbox/hostA-proj").isEmpty)
+        #expect(label(codex, project: "/sandbox/hostA-proj").allSatisfy { $0 == "hostA/main" })
+        #expect(label(codex, project: "/sandbox/hostB-proj").allSatisfy { $0 == "hostB/main" })
+        #expect(!label(codex, project: "/sandbox/main-proj").isEmpty)
+        #expect(label(codex, project: "/sandbox/main-proj").allSatisfy { $0 == nil })
+
+        let openCode = try await openCodeRecords(f, configuration, log: log)
+        #expect(openCode.first { $0.messageId == "msg_hostA" }?.originLabel == "hostA/main")
+        #expect(openCode.first { $0.messageId == "msg_hostB" }?.originLabel == "hostB/main")
+        #expect(openCode.first { $0.messageId == "msg_main" }.map { $0.originLabel == nil } == true)
+
+        // Each source's wildcard line names the origins with records (FR-010).
+        for entry in [HarvestFixture.claudeEntry, HarvestFixture.codexEntry, HarvestFixture.openCodeEntry] {
+            let line = try #require(try wildcardLine(log, entry))
+            #expect(line.hasSuffix(", origins: hostA/main, hostB/main"))
+        }
+        let openCodeLine = try #require(try wildcardLine(log, HarvestFixture.openCodeEntry))
+        #expect(openCodeLine.contains("wildcard \"\(HarvestFixture.openCodeEntry)\": 2 folder(s) matched, origins: "))
+    }
+
+    /// FR-009: a folder matched by two wildcard entries takes the label of
+    /// the first of them in configuration order.
+    @Test func theFirstMatchingEntryNamesTheLabel() async throws {
+        let f = try HarvestFixture("us3-first")
+        defer { f.remove() }
+        try f.writeClaudeSession(in: f.harvest("hostA", "main").appendingPathComponent("claude"), file: "remote",
+                                 lines: [HarvestFixture.claudeLine("c1", cwd: "/sandbox/agenttacho")])
+        let narrow = "~/agent-sessions/harvest/hostA/*/agents/claude"
+        let log = f.home.appendingPathComponent("usage.log")
+
+        let broadFirst = try await claudeRecords(f, HarvestFixture.configuration(claudeExtra: [HarvestFixture.claudeEntry, narrow]), log: log)
+        #expect(broadFirst.first?.originLabel == "hostA/main")
+        let narrowFirst = try await claudeRecords(f, HarvestFixture.configuration(claudeExtra: [narrow, HarvestFixture.claudeEntry]), log: log)
+        #expect(narrowFirst.first?.originLabel == "main")
+    }
+
+    /// FR-010: at most 10 labels, then the number of further ones; folders
+    /// without records in the window are not named.
+    @Test func originsSuffixNamesAtMostTenLabels() async throws {
+        let f = try HarvestFixture("us3-ten")
+        defer { f.remove() }
+        for index in 0..<12 {
+            let box = String(format: "box-%02d", index)
+            try f.writeClaudeSession(in: f.harvest("hostA", box).appendingPathComponent("claude"), file: "s",
+                                     lines: [HarvestFixture.claudeLine("c\(index)", cwd: "/sandbox/agenttacho")])
+        }
+        // A sandbox folder whose only session lies before the window.
+        try f.writeClaudeSession(in: f.harvest("hostB", "old").appendingPathComponent("claude"), file: "s",
+                                 lines: [HarvestFixture.claudeLine("old", cwd: "/sandbox/agenttacho", at: "2026-09-01T09:00:00Z")])
+        let log = f.home.appendingPathComponent("usage.log")
+        _ = try await claudeRecords(f, HarvestFixture.configuration(), log: log)
+
+        let line = try #require(try wildcardLine(log, HarvestFixture.claudeEntry))
+        let expected = (0..<10).map { String(format: "hostA/box-%02d", $0) }.joined(separator: ", ")
+        #expect(line.hasSuffix("13 folder(s) matched, origins: \(expected) (+2 more)"))
+        #expect(!line.contains("hostB/old"))
+    }
+
+    /// Without records from any match, the line keeps today's text.
+    @Test func noOriginsSuffixWithoutRecords() async throws {
+        let f = try HarvestFixture("us3-none")
+        defer { f.remove() }
+        try FileManager.default.createDirectory(at: f.harvest("hostA", "main").appendingPathComponent("claude"),
+                                                withIntermediateDirectories: true)
+        let log = f.home.appendingPathComponent("usage.log")
+        _ = try await claudeRecords(f, HarvestFixture.configuration(), log: log)
+        let line = try #require(try wildcardLine(log, HarvestFixture.claudeEntry))
+        #expect(line.hasSuffix(": 1 folder(s) matched"))
+    }
+}
+
